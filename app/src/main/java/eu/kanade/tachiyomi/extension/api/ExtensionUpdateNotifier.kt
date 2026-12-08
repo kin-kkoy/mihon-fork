@@ -43,6 +43,29 @@ class ExtensionUpdateNotifier(
         }
     }
 
+    /**
+     * Fork: tells which extensions just updated themselves because the user picked them for auto-update.
+     */
+    fun notifyAutoUpdated(names: List<String>) {
+        if (names.isEmpty()) return
+        context.notify(
+            Notifications.ID_EXTENSION_AUTO_UPDATED,
+            Notifications.CHANNEL_EXTENSIONS_UPDATE,
+        ) {
+            setContentTitle(
+                if (names.size == 1) "Updated 1 extension" else "Updated ${names.size} extensions",
+            )
+            if (!securityPreferences.hideNotificationContent.get()) {
+                val extNames = names.joinToString(", ")
+                setContentText(extNames)
+                setStyle(NotificationCompat.BigTextStyle().bigText(extNames))
+            }
+            setSmallIcon(MaterialSymbolsR.drawable.rounded_filled_extension)
+            setContentIntent(NotificationReceiver.openExtensionsPendingActivity(context))
+            setAutoCancel(true)
+        }
+    }
+
     fun dismiss() {
         context.cancelNotification(Notifications.ID_UPDATES_TO_EXTS)
     }

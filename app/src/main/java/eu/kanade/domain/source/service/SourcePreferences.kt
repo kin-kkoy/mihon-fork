@@ -40,6 +40,12 @@ class SourcePreferences(
 
     val otherSideSourceIds: Preference<Set<String>> = preferenceStore.getStringSet("otherside_source_ids", emptySet())
 
+    // Fork: package names of the installed extensions that update themselves when an update is found
+    val autoUpdateExtensions: Preference<Set<String>> = preferenceStore.getStringSet(
+        "fork_extension_auto_update_pkgs",
+        emptySet(),
+    )
+
     val lastUsedSource: Preference<Long> = preferenceStore.getLong(
         Preference.appStateKey("last_catalogue_source"),
         -1,

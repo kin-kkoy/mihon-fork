@@ -42,6 +42,7 @@ import eu.kanade.tachiyomi.data.coil.MangaKeyer
 import eu.kanade.tachiyomi.data.download.TempCacheCleanupJob
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.extension.ExtensionManager
+import eu.kanade.tachiyomi.extension.api.ExtensionAutoUpdateWorker
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
@@ -219,6 +220,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         }
 
         initializeMigrator()
+
+        // Fork: periodically auto-update the extensions picked for it
+        ExtensionAutoUpdateWorker.setupTask(this, graph.sourcePreferences, scope)
 
         // Clean up orphaned temporary download folders left behind by interrupted downloads.
         if (downloadPreferences.cleanupOrphanedDownloads.get()) {

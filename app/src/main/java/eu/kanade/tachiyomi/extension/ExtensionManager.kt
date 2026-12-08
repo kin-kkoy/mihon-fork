@@ -1,9 +1,13 @@
 package eu.kanade.tachiyomi.extension
 
 import android.content.Context
+import android.os.Build
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.extension.interactor.TrustExtension
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.api.ExtensionUpdateNotifier
@@ -12,6 +16,7 @@ import eu.kanade.tachiyomi.extension.model.InstallStep
 import eu.kanade.tachiyomi.extension.util.ExtensionInstallReceiver
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
+import eu.kanade.tachiyomi.ui.security.RepressManager
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +29,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -33,15 +39,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
 import mihon.domain.extension.interactor.UpdateExtensionStores
+import mihon.domain.extension.model.ContentWarning
 import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.repository.ExtensionStoreRepository
+import rikka.shizuku.Shizuku
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
 import java.util.Locale
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * The manager of extensions installed as another apk which extend the available sources. It handles
@@ -61,6 +71,7 @@ class ExtensionManager(
     private val updateExtensionStores: UpdateExtensionStores,
     private val installer: ExtensionInstaller,
     private val extensionUpdateNotifier: ExtensionUpdateNotifier,
+    private val basePreferences: BasePreferences,
 ) {
 
     private val initialized = CompletableDeferred<Unit>()
@@ -199,8 +210,18 @@ class ExtensionManager(
     /**
      * Refreshes the stores and their listings like [findAvailableExtensions], then notifies about the
      * installed extensions that have an update. Stays silent when the stores can't be reached.
+     *
+     * Fork: the updates of the extensions picked for auto-update are installed right away instead, and only
+     * the ones that couldn't be are left to the "updates available" notification.
+     *
+     * @param awaitAutoUpdates Runs the auto-updates in the caller and returns once they're done, as a worker
+     * needs to. Otherwise they run in the app scope, so leaving the screen that started the check can't stop them.
+     * @param beforeAutoUpdates Called just before any auto-update starts installing, only when awaited.
      */
-    suspend fun checkForUpdates() {
+    suspend fun checkForUpdates(
+        awaitAutoUpdates: Boolean = false,
+        beforeAutoUpdates: suspend () -> Unit = {},
+    ) {
         val extensions = try {
             updateExtensionStores()
             fetchExtensions()
@@ -212,11 +233,115 @@ class ExtensionManager(
         initialized.await()
         setAvailableExtensions(extensions)
 
-        val names = (loadedExtensionMapFlow.value.values + notLoadedExtensionMapFlow.value.values)
+        val withUpdate = (loadedExtensionMapFlow.value.values + notLoadedExtensionMapFlow.value.values)
             .filter { it.hasUpdate }
-            .map { it.name }
-        if (names.isNotEmpty()) {
-            extensionUpdateNotifier.promptUpdates(names)
+        val selected = preferences.autoUpdateExtensions.get()
+        val (auto, manual) = withUpdate.partition { it.pkgName in selected }
+
+        if (manual.isNotEmpty()) {
+            extensionUpdateNotifier.promptUpdates(manual.map { it.name })
+        }
+        if (auto.isEmpty()) return
+
+        if (awaitAutoUpdates) {
+            beforeAutoUpdates()
+            autoUpdate(auto, manual)
+        } else {
+            scope.launch(Dispatchers.IO) { autoUpdate(auto, manual) }
+        }
+    }
+
+    // Fork: one auto-update run at a time. A check that finds one running leaves the installing to it.
+    private val autoUpdateMutex = Mutex()
+
+    /**
+     * Fork: installs the updates of [extensions] one after another, through the same path as the Update button.
+     * The ones that can't be installed without the user, or that fail, join [manual] in the "updates available"
+     * notification, and the ones that updated get a notification of their own.
+     */
+    private suspend fun autoUpdate(extensions: List<Extension.Installed>, manual: List<Extension.Installed>) {
+        if (!autoUpdateMutex.tryLock()) return
+        try {
+            val updated = mutableListOf<Extension.Installed>()
+            val left = mutableListOf<Extension.Installed>()
+            extensions.forEach { extension ->
+                if (installAutoUpdate(extension)) updated += extension else left += extension
+            }
+
+            extensionUpdateNotifier.notifyAutoUpdated(updated.map { it.name })
+            if (left.isNotEmpty()) {
+                extensionUpdateNotifier.promptUpdates((manual + left).map { it.name })
+            }
+        } finally {
+            autoUpdateMutex.unlock()
+        }
+    }
+
+    /**
+     * Fork: installs the update of a single auto-update extension, returning whether it got installed.
+     */
+    private suspend fun installAutoUpdate(extension: Extension.Installed): Boolean {
+        val update = extension.findUpdate(availableExtensionListFlow.value) ?: return false
+
+        // Installing anything but SAFE is blocked while OtherSide is repressed, so updating it is too
+        if (RepressManager.isRepressed &&
+            (extension.contentWarning != ContentWarning.SAFE || update.contentWarning != ContentWarning.SAFE)
+        ) {
+            return false
+        }
+
+        if (!canInstallUnattended(extension)) {
+            logcat(LogPriority.INFO) { "Leaving the update of ${extension.pkgName} to the user" }
+            return false
+        }
+
+        // The installer steps end in Installed, Error or Idle (cancelled). Waiting on the system or a
+        // confirmation that never comes would hold up the others, so give up after a while.
+        val step = withTimeoutOrNull(AUTO_UPDATE_TIMEOUT) {
+            updateExtension(extension).firstOrNull { it.isCompleted() }
+        }
+        if (step == null) {
+            logcat(LogPriority.WARN) { "Auto-update of ${extension.pkgName} timed out" }
+            cancelInstallUpdateExtension(extension)
+        }
+        return step == InstallStep.Installed
+    }
+
+    /**
+     * Fork: whether the chosen installer can update [extension] with nobody looking. An install that would need
+     * the user, or open a screen over whatever they're doing, is left to them.
+     */
+    private suspend fun canInstallUnattended(extension: Extension.Installed): Boolean {
+        // Updates of private extensions are a plain file copy into the app's own storage, whatever the installer
+        if (!extension.isShared) return true
+
+        val inForeground = withContext(Dispatchers.Main) {
+            ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+
+        return when (basePreferences.extensionInstaller.get()) {
+            BasePreferences.ExtensionInstaller.PRIVATE -> true
+            // Opens the system install screen, which can't be started from the background
+            BasePreferences.ExtensionInstaller.LEGACY -> inForeground
+            // Before Android 12 every install asks for confirmation. From then on it doesn't when this app
+            // installed the extension, otherwise the confirmation can't be shown from the background.
+            BasePreferences.ExtensionInstaller.PACKAGEINSTALLER -> when {
+                inForeground -> true
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> false
+                else -> isInstalledByThisApp(extension.pkgName)
+            }
+            // Silent, but only while Shizuku is running; the installer would otherwise toast about it
+            BasePreferences.ExtensionInstaller.SHIZUKU -> runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        }
+    }
+
+    private fun isInstalledByThisApp(pkgName: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return try {
+            context.packageManager.getInstallSourceInfo(pkgName).installingPackageName == context.packageName
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e)
+            false
         }
     }
 
@@ -437,5 +562,10 @@ class ExtensionManager(
      */
     private fun <T : Extension> StateFlow<Map<String, T>>.mapExtensionsWhenInitialized(): Flow<List<T>> {
         return onStart { initialized.await() }.map { it.values.toList() }
+    }
+
+    private companion object {
+        // Downloading an extension takes seconds; this only stops a never-ending wait on the installer
+        val AUTO_UPDATE_TIMEOUT = 2.minutes
     }
 }

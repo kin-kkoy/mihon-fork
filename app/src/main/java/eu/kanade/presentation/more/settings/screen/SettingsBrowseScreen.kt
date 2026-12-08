@@ -12,6 +12,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoresScreen
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
+import kotlinx.coroutines.flow.combine
 import mihon.app.di.appGraph
 import mihon.domain.extension.model.ContentWarning
 import tachiyomi.core.common.i18n.stringResource
@@ -35,6 +36,21 @@ object SettingsBrowseScreen : SearchableSettings {
 
         val reposCount by getExtensionStoreCountAsFlow().collectAsState(0)
 
+        // Fork: installed extensions, loaded or not, to pick the auto-updating ones from
+        val extensionManager = remember { context.appGraph.extensionManager }
+        val installedExtensions by remember {
+            combine(
+                extensionManager.loadedExtensionsFlow,
+                extensionManager.notLoadedExtensionsFlow,
+            ) { loaded, notLoaded -> loaded + notLoaded }
+        }
+            .collectAsState(emptyList())
+        val autoUpdateEntries = remember(installedExtensions) {
+            installedExtensions
+                .sortedBy { it.name.lowercase() }
+                .associate { it.pkgName to it.name }
+        }
+
         return listOf(
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.label_sources),
@@ -55,6 +71,16 @@ object SettingsBrowseScreen : SearchableSettings {
             Preference.PreferenceGroup(
                 title = stringResource(MR.strings.pref_category_extensions),
                 preferenceItems = listOf(
+                    // Fork: manage every extension's auto-update in one place
+                    Preference.PreferenceItem.MultiSelectListPreference(
+                        preference = sourcePreferences.autoUpdateExtensions,
+                        entries = autoUpdateEntries,
+                        title = "Auto-update extensions",
+                        subtitleProvider = { value, entries ->
+                            val count = remember(value, entries) { value.count { it in entries } }
+                            if (count == 0) "None" else "$count selected"
+                        },
+                    ),
                     Preference.PreferenceItem.MultiSelectListPreference(
                         preference = sourcePreferences.enabledContentWarnings,
                         entries = mapOf(

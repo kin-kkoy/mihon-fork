@@ -55,6 +55,7 @@ import eu.kanade.tachiyomi.ui.browse.extension.details.ExtensionDetailsViewModel
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Autorenew
 import mihon.icons.materialsymbols.rounded.Eyeglasses2
 import mihon.icons.materialsymbols.rounded.Settings
 import tachiyomi.i18n.MR
@@ -74,6 +75,7 @@ fun ExtensionDetailsScreen(
     onClickUninstall: () -> Unit,
     onClickSource: (sourceId: Long) -> Unit,
     onClickIncognito: (Boolean) -> Unit,
+    onClickAutoUpdate: (Boolean) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
 
@@ -114,10 +116,12 @@ fun ExtensionDetailsScreen(
                 ?.let { website -> { uriHandler.openUri(website) } },
             sources = state.sources,
             incognitoMode = state.isIncognito,
+            autoUpdate = state.isAutoUpdate,
             onClickSourcePreferences = onClickSourcePreferences,
             onClickUninstall = onClickUninstall,
             onClickSource = onClickSource,
             onClickIncognito = onClickIncognito,
+            onClickAutoUpdate = onClickAutoUpdate,
         )
     }
 }
@@ -129,10 +133,12 @@ private fun ExtensionDetails(
     onClickStore: (() -> Unit)?,
     sources: List<ExtensionSourceItem>,
     incognitoMode: Boolean,
+    autoUpdate: Boolean,
     onClickSourcePreferences: (sourceId: Long) -> Unit,
     onClickUninstall: () -> Unit,
     onClickSource: (sourceId: Long) -> Unit,
     onClickIncognito: (Boolean) -> Unit,
+    onClickAutoUpdate: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var showContentWarning by remember { mutableStateOf(false) }
@@ -151,6 +157,7 @@ private fun ExtensionDetails(
             DetailsHeader(
                 extension = extension,
                 extIncognitoMode = incognitoMode,
+                extAutoUpdate = autoUpdate,
                 onClickUninstall = onClickUninstall,
                 onClickAppInfo = {
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -164,6 +171,7 @@ private fun ExtensionDetails(
                     showContentWarning = true
                 },
                 onExtIncognitoChange = onClickIncognito,
+                onExtAutoUpdateChange = onClickAutoUpdate,
             )
         }
 
@@ -194,11 +202,13 @@ private fun ExtensionDetails(
 private fun DetailsHeader(
     extension: Extension.Installed,
     extIncognitoMode: Boolean,
+    extAutoUpdate: Boolean,
     onClickStore: (() -> Unit)?,
     onClickContentWarning: () -> Unit,
     onClickUninstall: () -> Unit,
     onClickAppInfo: (() -> Unit)?,
     onExtIncognitoChange: (Boolean) -> Unit,
+    onExtAutoUpdateChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val contentWarning = extension.contentWarning.label
@@ -357,6 +367,25 @@ private fun DetailsHeader(
                     Switch(
                         checked = extIncognitoMode,
                         onCheckedChange = onExtIncognitoChange,
+                        modifier = Modifier.padding(start = TrailingWidgetBuffer),
+                    )
+                }
+            },
+        )
+
+        // Fork: per-extension auto-update
+        TextPreferenceWidget(
+            modifier = Modifier.padding(horizontal = MaterialTheme.padding.small),
+            title = "Auto-update",
+            subtitle = "Install updates of this extension by itself when they're found",
+            icon = MaterialSymbols.Rounded.Autorenew,
+            widget = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Switch(
+                        checked = extAutoUpdate,
+                        onCheckedChange = onExtAutoUpdateChange,
                         modifier = Modifier.padding(start = TrailingWidgetBuffer),
                     )
                 }

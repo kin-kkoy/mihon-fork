@@ -74,6 +74,10 @@ object Notifications {
     const val ID_UPDATES_TO_EXTS = -401
     const val ID_EXTENSION_INSTALLER = -402
 
+    // Fork: extension auto-update result, and the background check while it installs
+    const val ID_EXTENSION_AUTO_UPDATED = -403
+    const val ID_EXTENSION_AUTO_UPDATE_PROGRESS = -404
+
     private val deprecatedChannels = listOf(
         "downloader_channel",
         "downloader_complete_channel",

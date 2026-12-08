@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import logcat.LogPriority
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.core.common.util.system.logcat
 import kotlin.time.Duration.Companion.seconds
 
@@ -64,8 +65,14 @@ class ExtensionDetailsViewModel(
             combine(
                 subscribeToSources(extension),
                 preferences.incognitoExtensions.changes().map { pkgName in it }.distinctUntilChanged(),
-            ) { sources, isIncognito ->
-                State.Success(extension = extension, isIncognito = isIncognito, sources = sources)
+                preferences.autoUpdateExtensions.changes().map { pkgName in it }.distinctUntilChanged(),
+            ) { sources, isIncognito, isAutoUpdate ->
+                State.Success(
+                    extension = extension,
+                    isIncognito = isIncognito,
+                    isAutoUpdate = isAutoUpdate,
+                    sources = sources,
+                )
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), State.Loading)
@@ -134,6 +141,14 @@ class ExtensionDetailsViewModel(
         }
     }
 
+    // Fork: whether this extension installs its own updates when they're found
+    fun toggleAutoUpdate(enable: Boolean) {
+        val packageName = successState?.extension?.pkgName ?: return
+        preferences.autoUpdateExtensions.getAndSet {
+            if (enable) it.plus(packageName) else it.minus(packageName)
+        }
+    }
+
     sealed interface State {
 
         data object Loading : State
@@ -144,6 +159,7 @@ class ExtensionDetailsViewModel(
         data class Success(
             val extension: Extension.Loaded,
             val isIncognito: Boolean,
+            val isAutoUpdate: Boolean,
             val sources: List<ExtensionSourceItem>,
         ) : State
     }
