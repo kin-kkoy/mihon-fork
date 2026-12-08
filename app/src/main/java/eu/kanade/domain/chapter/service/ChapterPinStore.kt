@@ -156,6 +156,34 @@ class ChapterPinStore(preferenceStore: PreferenceStore) {
         saveSections(getSections().map { if (it.manga == from) it.copy(manga = to) else it })
     }
 
+    /**
+     * Moves [manga]'s pins from chapter links that no longer exist onto its [current] chapters (see
+     * [ChapterLinkRepair]); [moved] is the old -> new link pairing from the chapter sync. A pin landing
+     * on an already-pinned chapter is merged into it. Unmatched pins are kept as they are, so a later
+     * refresh can still match them. Returns how many pins were moved.
+     */
+    @Synchronized
+    fun relink(manga: Manga, current: List<Chapter>, moved: Map<String, String>): Int {
+        val prefix = "${mangaKey(manga)}|"
+        val pins = getPins()
+        val stored = pins.keys.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
+        if (stored.isEmpty()) return 0
+        val links = ChapterLinkRepair.match(stored, current, moved)
+        if (links.isEmpty()) return 0
+        val updated = pins.toMutableMap()
+        links.forEach { (old, new) ->
+            val pin = updated.remove(prefix + old) ?: return@forEach
+            updated[prefix + new] = updated[prefix + new]?.let { merge(it, pin) } ?: pin
+        }
+        savePins(updated)
+        return links.size
+    }
+
+    private fun merge(a: ChapterPin, b: ChapterPin) = ChapterPin(
+        sections = (a.sectionIds + b.sectionIds).distinct(),
+        note = listOf(a.note, b.note).filter { it.isNotBlank() }.distinct().joinToString("\n"),
+    )
+
     // Sections
 
     /** Adds a section; [manga] is the entry it belongs to (null = shared by all entries). */

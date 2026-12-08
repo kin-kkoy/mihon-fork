@@ -3,6 +3,8 @@ package eu.kanade.domain.chapter.interactor
 import dev.zacsweers.metro.Inject
 import eu.kanade.domain.chapter.model.copyFromSChapter
 import eu.kanade.domain.chapter.model.toSChapter
+import eu.kanade.domain.chapter.service.ChapterArrangeStore
+import eu.kanade.domain.chapter.service.ChapterPinStore
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.toSManga
@@ -14,6 +16,8 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.data.chapter.ChapterSanitizer
 import tachiyomi.domain.chapter.interactor.ShouldUpdateDbChapter
 import tachiyomi.domain.chapter.model.Chapter
@@ -39,6 +43,8 @@ class SyncChaptersWithSource(
     private val updateManga: UpdateManga,
     private val getExcludedScanlators: GetExcludedScanlators,
     private val libraryPreferences: LibraryPreferences,
+    private val chapterPinStore: ChapterPinStore,
+    private val chapterArrangeStore: ChapterArrangeStore,
 ) {
 
     /**
@@ -148,6 +154,9 @@ class SyncChaptersWithSource(
 
         val removedChapters = dbChapters.filterNot { it.url in sourceUrls }
 
+        // Before the early return below, so a plain refresh also repairs links an earlier sync left behind
+        relinkForkChapterData(manga, recognizedChapters, removedChapters, newChapters)
+
         // The source no longer lists these, so their queued downloads could only fail
         removedChapters.mapNotNull { downloadManager.getQueuedDownloadOrNull(it.id) }
             .takeIf { it.isNotEmpty() }
@@ -240,5 +249,36 @@ class SyncChaptersWithSource(
         updateManga.awaitUpdateFetchIntervalAndLastUpdate(manga, timeZone, now, fetchWindow, foundRelease)
 
         return added.filterNot { it.url in changedOrDuplicateReadUrls || it.scanlator in excludedScanlators }
+    }
+
+    /**
+     * Fork: pins, custom order and hidden chapters are keyed by chapter link. When the source lists a
+     * chapter under a new link (e.g. after an extension update), the old chapter is removed and the new
+     * one added, so carry them over to it like read and bookmark marks are carried over below.
+     */
+    private fun relinkForkChapterData(
+        manga: Manga,
+        current: List<Chapter>,
+        removed: List<Chapter>,
+        added: List<Chapter>,
+    ) {
+        try {
+            val addedByNumber = added.filter { it.isRecognizedNumber }.groupBy { it.chapterNumber }
+            val moved = removed.filter { it.isRecognizedNumber }.mapNotNull { old ->
+                val candidates = addedByNumber[old.chapterNumber] ?: return@mapNotNull null
+                val new = candidates.singleOrNull()
+                    ?: candidates.singleOrNull { it.scanlator == old.scanlator }
+                    ?: return@mapNotNull null
+                old.url to new.url
+            }.toMap()
+            val relinked = chapterPinStore.relink(manga, current, moved)
+            chapterArrangeStore.relink(manga, current, moved)
+            if (relinked > 0) {
+                logcat(LogPriority.INFO) { "Moved $relinked pin(s) of ${manga.title} to new chapter links" }
+            }
+        } catch (e: Exception) {
+            // Never let the fork's extras break a chapter refresh
+            logcat(LogPriority.ERROR, e)
+        }
     }
 }

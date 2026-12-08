@@ -9,6 +9,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 
 /**
@@ -48,6 +49,23 @@ class ChapterArrangeStore(preferenceStore: PreferenceStore) {
         val current = decode(hiddenPref.get())
         val set = current[key].orEmpty().toSet().let { if (hidden) it + urls else it - urls.toSet() }
         hiddenPref.set(json.encodeToString(if (set.isEmpty()) current - key else current + (key to set.toList())))
+    }
+
+    /**
+     * Points [manga]'s custom order and hidden chapters at its [current] chapters when the source
+     * changed chapter links (see [ChapterLinkRepair]); [moved] is the old -> new link pairing from the
+     * chapter sync. Unmatched links are kept, so a later refresh can still match them.
+     */
+    @Synchronized
+    fun relink(manga: Manga, current: List<Chapter>, moved: Map<String, String>) {
+        val key = ChapterPinStore.mangaKey(manga)
+        listOf(orderPref, hiddenPref).forEach { pref ->
+            val all = decode(pref.get())
+            val urls = all[key] ?: return@forEach
+            val links = ChapterLinkRepair.match(urls, current, moved)
+            if (links.isEmpty()) return@forEach
+            pref.set(json.encodeToString(all + (key to urls.map { links[it] ?: it }.distinct())))
+        }
     }
 
     private fun decode(raw: String): Map<String, List<String>> =
