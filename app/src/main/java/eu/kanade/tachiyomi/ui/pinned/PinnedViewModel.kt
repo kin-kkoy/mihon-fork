@@ -40,11 +40,25 @@ data class PinnedEntry(
 @Immutable
 data class SectionOwner(val manga: Manga?, val otherSide: Boolean)
 
-/** What the screen shows: the tile grid, or the chapters of one section / the notes-only group. */
+/**
+ * One card on the main view: an entry and all of its pins (and notes) on the current side.
+ * [sections] are the sections its pins use, entry sections first, in the order they were made.
+ */
+@Immutable
+data class PinnedCard(val manga: Manga, val pins: List<PinnedEntry>, val sections: List<PinSection>) {
+    val noteCount: Int get() = pins.count { it.pin.note.isNotBlank() }
+
+    /** Chapters in [section], by chapter number. */
+    fun pinsIn(section: PinSection) = pins.filter { e -> e.pin.sections.any { it.id == section.id } }
+
+    /** Pins that are only a note (no section). */
+    val notesOnly: List<PinnedEntry> get() = pins.filter { it.pin.sections.isEmpty() }
+}
+
+/** What the screen shows: the entry cards, or the pins of one entry. */
 sealed interface PinnedView {
-    data object Grid : PinnedView
-    data class Section(val id: Long) : PinnedView
-    data object NotesOnly : PinnedView
+    data object Cards : PinnedView
+    data class Entry(val mangaId: Long) : PinnedView
 }
 
 @Inject
@@ -123,24 +137,11 @@ class PinnedViewModel(
     }
 
     fun toggleOtherSide() {
-        mutableState.update {
-            it.copy(otherSideMode = !it.otherSideMode, view = PinnedView.Grid, entryFilter = emptySet())
-        }
+        mutableState.update { it.copy(otherSideMode = !it.otherSideMode, view = PinnedView.Cards) }
     }
 
     fun open(view: PinnedView) {
         mutableState.update { it.copy(view = view) }
-    }
-
-    fun toggleEntryFilter(mangaId: Long?) {
-        mutableState.update {
-            val filter = when {
-                mangaId == null -> emptySet()
-                mangaId in it.entryFilter -> it.entryFilter - mangaId
-                else -> it.entryFilter + mangaId
-            }
-            it.copy(entryFilter = filter)
-        }
     }
 
     @Immutable
@@ -149,20 +150,27 @@ class PinnedViewModel(
         val sections: List<PinSection> = emptyList(),
         val entries: List<PinnedEntry> = emptyList(),
         val otherSideMode: Boolean = false,
-        val view: PinnedView = PinnedView.Grid,
-        val entryFilter: Set<Long> = emptySet(),
+        val view: PinnedView = PinnedView.Cards,
         val sectionOwners: Map<String, SectionOwner> = emptyMap(),
     ) {
         /** Everything on the current side (normal or OtherSide). */
         val sideEntries: List<PinnedEntry> by lazy { entries.filter { it.otherSide == otherSideMode } }
 
-        /** Manga with pins on this side, for the entry filter chips. */
+        /** Manga with pins on this side (new entry sections can belong to these). */
         val sideManga: List<Manga> by lazy { sideEntries.map { it.manga }.distinctBy { it.id } }
 
-        /** [sideEntries] narrowed by the entry filter. */
-        val shownEntries: List<PinnedEntry> by lazy {
-            val filter = entryFilter.filter { id -> sideManga.any { it.id == id } }
-            if (filter.isEmpty()) sideEntries else sideEntries.filter { it.manga.id in filter }
+        /** One card per entry with pins on this side, by title ([entries] is already sorted that way). */
+        val cards: List<PinnedCard> by lazy {
+            val ordered = sections.filterNot { it.isShared } + sections.filter { it.isShared }
+            sideEntries.groupBy { it.manga.id }.values.map { pins ->
+                val used = pins.flatMap { e -> e.pin.sections.map { it.id } }.toSet()
+                PinnedCard(pins.first().manga, pins, ordered.filter { it.id in used })
+            }
+        }
+
+        /** The card of the entry being viewed, if it still has pins on this side. */
+        val openCard: PinnedCard? by lazy {
+            (view as? PinnedView.Entry)?.let { v -> cards.find { it.manga.id == v.mangaId } }
         }
 
         /**
@@ -184,18 +192,5 @@ class PinnedViewModel(
 
         /** Title of the entry an entry section belongs to. */
         fun ownerTitle(section: PinSection): String? = section.manga?.let { sectionOwners[it]?.manga?.title }
-
-        /** Sections to show as tiles, honoring the entry filter: shared ones, then entry ones. */
-        val tileSections: Pair<List<PinSection>, List<PinSection>> by lazy {
-            val filter = entryFilter.filter { id -> sideManga.any { it.id == id } }
-            val filterKeys = sideManga.filter { it.id in filter }.map { ChapterPinStore.mangaKey(it) }.toSet()
-            val shared = visibleSections.filter { it.isShared }
-            val own = visibleSections.filter { !it.isShared && (filter.isEmpty() || it.manga in filterKeys) }
-            shared to own
-        }
-
-        fun entriesIn(sectionId: Long) = shownEntries.filter { e -> e.pin.sections.any { it.id == sectionId } }
-
-        val notesOnly: List<PinnedEntry> by lazy { shownEntries.filter { it.pin.sections.isEmpty() } }
     }
 }

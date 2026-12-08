@@ -1,35 +1,29 @@
 package eu.kanade.tachiyomi.ui.pinned
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -38,12 +32,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -62,6 +59,7 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.manga.components.EntryRef
 import eu.kanade.presentation.manga.components.ManageSectionsDialog
 import eu.kanade.presentation.manga.components.MangaCover
+import eu.kanade.presentation.manga.components.PinSectionHeader
 import eu.kanade.presentation.manga.components.SplitBookmarkIcon
 import eu.kanade.presentation.manga.components.pinnedGlow
 import eu.kanade.presentation.security.OtherSideRevealBox
@@ -73,11 +71,10 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.security.RepressManager
 import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.rounded.Add
+import mihon.icons.materialsymbols.automirroredrounded.OpenInNew
 import mihon.icons.materialsymbols.rounded.Edit
-import mihon.icons.materialsymbols.rounded.MenuBook
-import mihon.icons.materialsymbols.rounded.Public
-import mihon.icons.materialsymbols.roundedfilled.Bookmark
+import mihon.icons.materialsymbols.rounded.KeyboardArrowDown
+import mihon.icons.materialsymbols.rounded.KeyboardArrowRight
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -85,9 +82,10 @@ import tachiyomi.presentation.core.screens.EmptyScreen
 import tachiyomi.presentation.core.screens.LoadingScreen
 
 /**
- * Every pinned chapter and note across the library, as a grid of section tiles. Has its own
- * OtherSide crossover (yin-yang + ripple, PIN-gated, inert while repressed): each side only
- * lists its own manga, and sections used only on the other side are hidden.
+ * Every pinned chapter and note across the library, as one card per entry; tapping a card shows
+ * that entry's pins grouped by section. Has its own OtherSide crossover (yin-yang + ripple,
+ * PIN-gated, inert while repressed): each side only lists its own manga, and sections used only
+ * on the other side are hidden.
  */
 class PinnedScreen : Screen() {
 
@@ -103,32 +101,29 @@ class PinnedScreen : Screen() {
         val crossover: () -> Unit = { reveal.crossover(viewModel::toggleOtherSide) }
         val onYinYang: () -> Unit = { if (!state.otherSideMode) gate(crossover) else crossover() }
 
-        // null = closed, false = manage, true = manage with the new-section form open
-        var manageSections by remember { mutableStateOf<Boolean?>(null) }
+        var manageSections by remember { mutableStateOf(false) }
+        // Hoisted so the card list keeps its scroll position while an entry is open
+        val cardListState = rememberLazyListState()
 
-        BackHandler(enabled = state.view != PinnedView.Grid) { viewModel.open(PinnedView.Grid) }
+        BackHandler(enabled = state.view != PinnedView.Cards) { viewModel.open(PinnedView.Cards) }
 
         val openReader: (PinnedEntry) -> Unit = {
             context.startActivity(ReaderActivity.newIntent(context, it.manga.id, it.chapter.id))
         }
-        val openManga: (PinnedEntry) -> Unit = { navigator.push(MangaScreen(it.manga.id)) }
+        val openManga: (Manga) -> Unit = { navigator.push(MangaScreen(it.id)) }
 
         OtherSideRevealBox(reveal = reveal, otherSide = state.otherSideMode) {
             val view = state.view
-            val openSection = (view as? PinnedView.Section)?.let { v -> state.sections.find { it.id == v.id } }
+            val card = state.openCard
             Scaffold(
                 topBar = { scrollBehavior ->
                     AppBar(
-                        title = when (view) {
-                            PinnedView.Grid -> "Pinned"
-                            PinnedView.NotesOnly -> "Notes only"
-                            is PinnedView.Section -> openSection?.name ?: "Pinned"
-                        },
+                        title = if (view is PinnedView.Entry) card?.manga?.title ?: "Pinned" else "Pinned",
                         navigateUp = {
-                            if (view != PinnedView.Grid) viewModel.open(PinnedView.Grid) else navigator.pop()
+                            if (view != PinnedView.Cards) viewModel.open(PinnedView.Cards) else navigator.pop()
                         },
                         actions = {
-                            if (view == PinnedView.Grid) {
+                            if (view == PinnedView.Cards) {
                                 IconButton(
                                     onClick = onYinYang,
                                     modifier = Modifier
@@ -145,9 +140,16 @@ class PinnedScreen : Screen() {
                                         },
                                     )
                                 }
-                                IconButton(onClick = { manageSections = false }) {
-                                    Icon(MaterialSymbols.Rounded.Edit, contentDescription = "Manage sections")
+                            } else if (card != null) {
+                                IconButton(onClick = { openManga(card.manga) }) {
+                                    Icon(
+                                        imageVector = MaterialSymbols.AutoMirroredRounded.OpenInNew,
+                                        contentDescription = "Open entry",
+                                    )
                                 }
+                            }
+                            IconButton(onClick = { manageSections = true }) {
+                                Icon(MaterialSymbols.Rounded.Edit, contentDescription = "Manage sections")
                             }
                         },
                         scrollBehavior = scrollBehavior,
@@ -156,76 +158,67 @@ class PinnedScreen : Screen() {
             ) { paddingValues ->
                 when {
                     state.loading -> LoadingScreen(Modifier.padding(paddingValues))
-                    view == PinnedView.Grid -> PinnedGrid(
+                    view == PinnedView.Cards -> PinnedCards(
                         state = state,
+                        listState = cardListState,
                         contentPadding = paddingValues,
-                        onOpen = viewModel::open,
-                        onToggleEntry = viewModel::toggleEntryFilter,
-                        onNewSection = { manageSections = true },
+                        onOpen = { viewModel.open(PinnedView.Entry(it.manga.id)) },
+                        onLongClick = { openManga(it.manga) },
                     )
-                    else -> {
-                        val entries = when (view) {
-                            is PinnedView.Section -> state.entriesIn(view.id)
-                            else -> state.notesOnly
-                        }
-                        if (entries.isEmpty()) {
-                            EmptyScreen(message = "No chapters here yet", modifier = Modifier.padding(paddingValues))
-                        } else {
-                            LazyColumn(contentPadding = paddingValues) {
-                                item { EntryFilterRow(state, viewModel::toggleEntryFilter) }
-                                items(entries, key = { "${it.manga.id}-${it.chapter.id}" }) { entry ->
-                                    PinnedRow(
-                                        entry = entry,
-                                        inSection = openSection,
-                                        onClick = { openReader(entry) },
-                                        onLongClick = { openManga(entry) },
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    // Every pin of the entry was removed (or it moved to the other side)
+                    card == null -> EmptyScreen(
+                        message = "No pins on this entry anymore",
+                        modifier = Modifier.padding(paddingValues),
+                    )
+                    else -> EntryPins(
+                        card = card,
+                        contentPadding = paddingValues,
+                        onOpenManga = { openManga(card.manga) },
+                        onClick = openReader,
+                        onLongClick = { openManga(it.manga) },
+                    )
                 }
             }
         }
 
-        manageSections?.let { startAdding ->
+        if (manageSections) {
+            val entryKey = state.openCard?.manga?.let { ChapterPinStore.mangaKey(it) }
             ManageSectionsDialog(
                 store = viewModel.store,
                 sections = state.visibleSections,
                 entries = state.sideManga.map { EntryRef(ChapterPinStore.mangaKey(it), it.title) },
                 ownerTitle = state::ownerTitle,
-                contextEntry = state.sideManga
-                    .singleOrNull { it.id in state.entryFilter }
-                    ?.let { ChapterPinStore.mangaKey(it) },
+                contextEntry = entryKey,
                 subtitle = buildString {
                     append("Rename, recolor (tap the dot), change scope (tap the chip) or delete.")
                     if (state.otherSideMode) append(" OtherSide: only sections used here are listed.")
                 },
-                startAdding = startAdding,
-                onDismissRequest = { manageSections = null },
+                startAdding = false,
+                onDismissRequest = { manageSections = false },
             )
         }
     }
 }
 
-@Composable
-private fun PinnedGrid(
-    state: PinnedViewModel.State,
-    contentPadding: PaddingValues,
-    onOpen: (PinnedView) -> Unit,
-    onToggleEntry: (Long?) -> Unit,
-    onNewSection: () -> Unit,
-) {
-    val filtering = state.entryFilter.any { id -> state.sideManga.any { it.id == id } }
-    val (sharedSections, entrySections) = state.tileSections
-    fun tilesOf(list: List<PinSection>) = list
-        .map { it to state.entriesIn(it.id) }
-        .filter { (_, entries) -> !filtering || entries.isNotEmpty() }
-    val sharedTiles = tilesOf(sharedSections)
-    val entryTiles = tilesOf(entrySections)
-    val tiles = sharedTiles + entryTiles
+private fun pinCountLabel(card: PinnedCard): String = buildString {
+    val pins = card.pins.size
+    append(if (pins == 1) "1 pin" else "$pins pins")
+    when (card.noteCount) {
+        0 -> Unit
+        1 -> append(" · 1 note")
+        else -> append(" · ${card.noteCount} notes")
+    }
+}
 
-    if (state.sideEntries.isEmpty() && tiles.isEmpty()) {
+@Composable
+private fun PinnedCards(
+    state: PinnedViewModel.State,
+    listState: LazyListState,
+    contentPadding: PaddingValues,
+    onOpen: (PinnedCard) -> Unit,
+    onLongClick: (PinnedCard) -> Unit,
+) {
+    if (state.cards.isEmpty()) {
         EmptyScreen(
             message = if (state.otherSideMode) {
                 "Nothing pinned on the OtherSide"
@@ -237,74 +230,176 @@ private fun PinnedGrid(
         return
     }
 
-    Column(Modifier.padding(top = contentPadding.calculateTopPadding())) {
-        // Chip row sits above the grid, edge to edge, so a cut-off chip hints that it scrolls.
-        EntryFilterRow(state, onToggleEntry)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 4.dp,
-                bottom = contentPadding.calculateBottomPadding() + 16.dp,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            listOf(
-                Triple("shared", "Shared by all entries", sharedTiles),
-                Triple("entry", "Entry sections", entryTiles),
-            ).forEach { (group, label, groupTiles) ->
-                if (groupTiles.isEmpty()) return@forEach
-                item(key = "header-$group", span = { GridItemSpan(maxLineSpan) }) {
-                    SectionGroupHeader(shared = group == "shared", text = label)
-                }
-                items(groupTiles, key = { "section-${it.first.id}" }) { (section, entries) ->
-                    SectionTile(
-                        name = section.name,
-                        color = Color(section.color),
-                        count = entries.size,
-                        manga = entries.map { it.manga }.distinctBy { it.id },
-                        scope = if (section.isShared) "All entries" else state.ownerTitle(section) ?: "One entry",
-                        onClick = { onOpen(PinnedView.Section(section.id)) },
+    LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(
+            start = 14.dp,
+            end = 14.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(state.cards, key = { it.manga.id }) { card ->
+            EntryCard(card = card, onClick = { onOpen(card) }, onLongClick = { onLongClick(card) })
+        }
+    }
+}
+
+/** Thin strip split evenly between the section colors (outline when there are only notes). */
+@Composable
+private fun SectionStripe(sections: List<PinSection>) {
+    val colors = sections.map { Color(it.color) }.ifEmpty { listOf(MaterialTheme.colorScheme.outline) }
+    Row(Modifier.fillMaxWidth().height(6.dp)) {
+        colors.forEach { Box(Modifier.weight(1f).fillMaxHeight().background(it)) }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun EntryCard(card: PinnedCard, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    ) {
+        Column {
+            SectionStripe(card.sections)
+            Row(
+                modifier = Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MangaCover.Book(data = card.manga.asMangaCover(), modifier = Modifier.height(88.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = card.manga.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
-            if (state.notesOnly.isNotEmpty()) {
-                item(key = "notes-only") {
-                    SectionTile(
-                        name = "Notes only",
-                        color = MaterialTheme.colorScheme.outline,
-                        count = state.notesOnly.size,
-                        manga = state.notesOnly.map { it.manga }.distinctBy { it.id },
-                        scope = null,
-                        onClick = { onOpen(PinnedView.NotesOnly) },
+                    Text(
+                        text = pinCountLabel(card),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-            }
-            if (!filtering) {
-                item(key = "new-section") {
-                    Surface(
-                        onClick = onNewSection,
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .heightIn(min = 128.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier.heightIn(min = 128.dp),
+                    // A single pin: show which chapter right on the card
+                    card.pins.singleOrNull()?.let { only ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(MaterialSymbols.Rounded.Add, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            SplitBookmarkIcon(
+                                colors = only.pin.sections.map { Color(it.color) },
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
                             Text(
-                                text = "New section",
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = only.chapter.name,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
+                    if (card.sections.isNotEmpty() || card.notesOnly.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(top = 2.dp),
+                        ) {
+                            card.sections.forEach { section -> SectionDot(Color(section.color), section.name) }
+                            if (card.notesOnly.isNotEmpty()) {
+                                SectionDot(MaterialTheme.colorScheme.outline, "Notes")
+                            }
+                        }
+                    }
+                }
+                Icon(
+                    imageVector = MaterialSymbols.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionDot(color: Color, name: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Text(
+            text = name,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Key of the notes-only group in the collapsed set (section ids start at 1). */
+private const val NOTES_GROUP = -1L
+
+/** One entry's pins: a header with the cover, then a collapsible group per section, then notes. */
+@Composable
+private fun EntryPins(
+    card: PinnedCard,
+    contentPadding: PaddingValues,
+    onOpenManga: () -> Unit,
+    onClick: (PinnedEntry) -> Unit,
+    onLongClick: (PinnedEntry) -> Unit,
+) {
+    // Group ids the user collapsed; reset when another entry is opened
+    val collapsed = remember(card.manga.id) { mutableStateListOf<Long>() }
+    val toggle: (Long) -> Unit = { id -> if (id in collapsed) collapsed.remove(id) else collapsed.add(id) }
+
+    LazyColumn(contentPadding = contentPadding) {
+        item(key = "header") { EntryHeader(card = card, onOpenManga = onOpenManga) }
+        card.sections.forEach { section ->
+            val pins = card.pinsIn(section)
+            if (pins.isEmpty()) return@forEach
+            val expanded = section.id !in collapsed
+            item(key = "section-${section.id}") {
+                PinSectionHeader(
+                    section = section,
+                    count = pins.size,
+                    expanded = expanded,
+                    onClick = { toggle(section.id) },
+                )
+            }
+            if (expanded) {
+                items(pins, key = { "section-${section.id}-${it.chapter.id}" }) { entry ->
+                    PinnedRow(
+                        entry = entry,
+                        inSection = section,
+                        onClick = { onClick(entry) },
+                        onLongClick = { onLongClick(entry) },
+                    )
+                }
+            }
+        }
+        val notes = card.notesOnly
+        if (notes.isNotEmpty()) {
+            val expanded = NOTES_GROUP !in collapsed
+            item(key = "notes") {
+                NotesGroupHeader(count = notes.size, expanded = expanded, onClick = { toggle(NOTES_GROUP) })
+            }
+            if (expanded) {
+                items(notes, key = { "notes-${it.chapter.id}" }) { entry ->
+                    PinnedRow(
+                        entry = entry,
+                        inSection = null,
+                        onClick = { onClick(entry) },
+                        onLongClick = { onLongClick(entry) },
+                    )
                 }
             }
         }
@@ -312,112 +407,73 @@ private fun PinnedGrid(
 }
 
 @Composable
-private fun SectionGroupHeader(shared: Boolean, text: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.padding(top = 6.dp),
-    ) {
-        Icon(
-            imageVector = if (shared) MaterialSymbols.Rounded.Public else MaterialSymbols.Rounded.MenuBook,
-            contentDescription = null,
-            modifier = Modifier.size(14.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = text.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** Multi-select manga filter; hidden when only one manga has pins on this side. */
-@Composable
-private fun EntryFilterRow(state: PinnedViewModel.State, onToggle: (Long?) -> Unit) {
-    val manga = state.sideManga
-    if (manga.size < 2) return
+private fun EntryHeader(card: PinnedCard, onOpenManga: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(start = 14.dp, top = 4.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val active = state.entryFilter.filter { id -> manga.any { it.id == id } }
-        FilterChip(selected = active.isEmpty(), onClick = { onToggle(null) }, label = { Text("All entries") })
-        manga.forEach { m ->
-            FilterChip(
-                selected = m.id in active,
-                onClick = { onToggle(m.id) },
-                label = { Text(m.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { MangaCover.Book(data = m.asMangaCover(), modifier = Modifier.height(22.dp)) },
-                modifier = Modifier.widthIn(max = 200.dp),
+        MangaCover.Book(
+            data = card.manga.asMangaCover(),
+            modifier = Modifier.height(104.dp),
+            onClick = onOpenManga,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = card.manga.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-        Spacer(Modifier.width(8.dp))
-    }
-}
-
-@Composable
-private fun SectionTile(
-    name: String,
-    color: Color,
-    count: Int,
-    manga: List<Manga>,
-    scope: String?,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column {
-            Box(Modifier.fillMaxWidth().height(6.dp).background(color))
-            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(MaterialSymbols.RoundedFilled.Bookmark, null, tint = color, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = if (count == 1) "1 chapter" else "$count chapters",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (scope != null) {
-                    Text(
-                        text = scope,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                // Stacked covers of the manga in this section
-                Box(Modifier.padding(top = 10.dp).height(46.dp)) {
-                    manga.take(4).forEachIndexed { i, m ->
-                        MangaCover.Book(
-                            data = m.asMangaCover(),
-                            modifier = Modifier
-                                .offset(x = (i * 22).dp)
-                                .height(46.dp)
-                                .border(2.dp, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.extraSmall),
-                        )
-                    }
-                }
+            Text(
+                text = pinCountLabel(card),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FilledTonalButton(onClick = onOpenManga, modifier = Modifier.padding(top = 4.dp)) {
+                Text("Open entry")
             }
         }
     }
 }
 
+/** Collapsible header of the notes-only group; same look as [PinSectionHeader]. */
+@Composable
+private fun NotesGroupHeader(count: Int, expanded: Boolean, onClick: () -> Unit) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val rotation by animateFloatAsState(if (expanded) 0f else -90f, label = "caret")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_chapter_note_24dp), null, Modifier.size(16.dp), tint = color)
+        Text(
+            text = "NOTES · $count",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = MaterialSymbols.Rounded.KeyboardArrowDown,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.rotate(rotation),
+        )
+    }
+}
+
+/**
+ * One pinned chapter inside an entry. [inSection] is the group it's listed under (null = notes);
+ * its other sections show as "Also in".
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PinnedRow(
@@ -434,31 +490,21 @@ private fun PinnedRow(
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .then(if (section != null) Modifier.pinnedGlow(listOf(color)) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        MangaCover.Book(data = entry.manga.asMangaCover(), modifier = Modifier.height(56.dp))
+        SplitBookmarkIcon(
+            colors = (listOfNotNull(section) + others).map { Color(it.color) },
+            contentDescription = null,
+            modifier = Modifier.padding(top = 1.dp).size(18.dp),
+        )
         Column(Modifier.weight(1f)) {
             Text(
-                text = entry.manga.title,
+                text = entry.chapter.name,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SplitBookmarkIcon(
-                    colors = (listOfNotNull(section) + others).map { Color(it.color) },
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = entry.chapter.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             if (entry.pin.note.isNotBlank()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 3.dp)) {
                     Icon(painterResource(R.drawable.ic_chapter_note_24dp), null, tint = color, modifier = Modifier.size(13.dp))
@@ -472,8 +518,7 @@ private fun PinnedRow(
                 }
             }
             if (others.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(top = 3.dp),
                 ) {
@@ -482,14 +527,7 @@ private fun PinnedRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    others.forEach { other ->
-                        Box(Modifier.size(7.dp).background(Color(other.color), CircleShape))
-                        Text(
-                            text = other.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    others.forEach { other -> SectionDot(Color(other.color), other.name) }
                 }
             }
         }
