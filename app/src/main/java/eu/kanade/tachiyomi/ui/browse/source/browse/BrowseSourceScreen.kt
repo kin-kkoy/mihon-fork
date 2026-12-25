@@ -38,6 +38,7 @@ import eu.kanade.presentation.browse.components.BrowseSourceToolbar
 import eu.kanade.presentation.browse.components.RemoveMangaDialog
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
+import eu.kanade.presentation.security.OtherSideBlockedScreen
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -80,13 +81,20 @@ data class BrowseSourceScreen(
 
     @Composable
     override fun Content() {
+        val navigator = LocalNavigator.currentOrThrow
+        if (RepressManager.isRepressed &&
+            sourceId.toString() in LocalContext.current.appGraph.sourcePreferences.otherSideSourceIds.get()
+        ) {
+            OtherSideBlockedScreen(navigateUp = navigator::pop)
+            return
+        }
+
         val viewModel =
             assistedMetroViewModel<BrowseSourceViewModel, BrowseSourceViewModel.Factory> {
                 create(sourceId = sourceId, listingQuery = listingQuery)
             }
         val state by viewModel.state.collectAsState()
 
-        val navigator = LocalNavigator.currentOrThrow
         val navigateUp: () -> Unit = {
             when {
                 !state.isUserQuery && state.toolbarQuery != null -> viewModel.setToolbarQuery(null)

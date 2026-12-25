@@ -1,6 +1,7 @@
 package eu.kanade.presentation.category.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 fun ReorderableCollectionItemScope.CategoryListItem(
     category: Category,
     isOtherSide: Boolean,
+    isFinished: Boolean,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onToggleOtherSide: () -> Unit,
@@ -51,10 +53,16 @@ fun ReorderableCollectionItemScope.CategoryListItem(
                     .padding(MaterialTheme.padding.medium)
                     .draggableHandle(),
             )
-            Text(
-                text = category.name,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = category.name)
+                if (isFinished) {
+                    Text(
+                        text = "Finished · skipped in updates",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (category.id != 0L) {
                 OtherSideToggleButton(active = isOtherSide, onClick = onToggleOtherSide)
             }

@@ -34,6 +34,8 @@ import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimeUnit
@@ -41,6 +43,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
 import mihon.core.metro.metroGraph
 import mihon.presentation.widget.di.PresentationWidgetGraph
+import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.updates.interactor.GetUpdates
 import tachiyomi.domain.updates.model.UpdatesWithRelations
@@ -60,6 +63,8 @@ abstract class BaseUpdatesGridGlanceWidget : GlanceAppWidget() {
 
     @Inject private lateinit var preferences: SecurityPreferences
 
+    @Inject private lateinit var libraryPreferences: LibraryPreferences
+
     override val sizeMode = SizeMode.Exact
 
     abstract val foreground: ColorProvider
@@ -67,6 +72,7 @@ abstract class BaseUpdatesGridGlanceWidget : GlanceAppWidget() {
     abstract val topPadding: Dp
     abstract val bottomPadding: Dp
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         context.metroGraph<PresentationWidgetGraph>().inject(this)
         val locked = preferences.useAuthenticator.get()
@@ -95,8 +101,19 @@ abstract class BaseUpdatesGridGlanceWidget : GlanceAppWidget() {
             }
 
             val flow = remember {
-                getUpdates
-                    .subscribe(false, DateLimit)
+                // Fork: OtherSide entries never show up on the home screen
+                libraryPreferences.otherSideCategoryIds.changes()
+                    .flatMapLatest { otherSideCategoryIds ->
+                        getUpdates.subscribe(
+                            instant = DateLimit,
+                            unread = true,
+                            started = null,
+                            bookmarked = null,
+                            hideExcludedScanlators = false,
+                            includedCategories = emptyList(),
+                            excludedCategories = otherSideCategoryIds.mapNotNull { it.toLongOrNull() },
+                        )
+                    }
                     .map { rawData ->
                         rawData.prepareData(context, rowCount, columnCount)
                     }

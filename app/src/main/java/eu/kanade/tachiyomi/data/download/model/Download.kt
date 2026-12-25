@@ -18,6 +18,10 @@ data class Download(
     val manga: Manga,
     val chapter: Chapter,
 ) {
+    // Fork: set for OtherSide entries, whose titles stay out of the notifications
+    @Transient
+    var hideFromNotifications: Boolean = false
+
     @Transient
     private val _pagesFlow = MutableStateFlow<List<Page>?>(null)
 

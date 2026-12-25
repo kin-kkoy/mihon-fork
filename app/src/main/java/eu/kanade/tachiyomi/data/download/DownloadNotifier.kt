@@ -94,11 +94,13 @@ class DownloadNotifier(
                     context.stringResource(MR.strings.action_pause),
                     NotificationReceiver.pauseDownloadsPendingBroadcast(context),
                 )
-                addAction(
-                    MaterialSymbolsR.drawable.rounded_book,
-                    context.stringResource(MR.strings.action_show_manga),
-                    NotificationReceiver.openEntryPendingActivity(context, download.manga.id),
-                )
+                if (!download.hideFromNotifications) {
+                    addAction(
+                        MaterialSymbolsR.drawable.rounded_book,
+                        context.stringResource(MR.strings.action_show_manga),
+                        NotificationReceiver.openEntryPendingActivity(context, download.manga.id),
+                    )
+                }
             }
 
             val downloadingProgressText = context.stringResource(
@@ -107,7 +109,7 @@ class DownloadNotifier(
                 download.pages!!.size,
             )
 
-            if (preferences.hideNotificationContent.get()) {
+            if (preferences.hideNotificationContent.get() || download.hideFromNotifications) {
                 setContentTitle(downloadingProgressText)
                 setContentText(null)
             } else {
@@ -205,6 +207,14 @@ class DownloadNotifier(
 
         // Reset download information
         isDownloading = false
+    }
+
+    fun onError(error: String?, download: Download) {
+        if (download.hideFromNotifications) {
+            onError(error)
+        } else {
+            onError(error, download.chapter.name, download.manga.title, download.manga.id)
+        }
     }
 
     /**

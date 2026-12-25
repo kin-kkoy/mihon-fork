@@ -144,7 +144,8 @@ class BackupCreateWorker(private val context: Context, workerParams: WorkerParam
 }
 
 private const val TAG_AUTO = "BackupCreator"
-private const val TAG_MANUAL = "$TAG_AUTO:manual"
+internal const val MANUAL_BACKUP_WORK_NAME = "$TAG_AUTO:manual"
+private const val TAG_MANUAL = MANUAL_BACKUP_WORK_NAME
 
 private const val IS_AUTO_BACKUP_KEY = "is_auto_backup" // Boolean
 private const val LOCATION_URI_KEY = "location_uri" // String

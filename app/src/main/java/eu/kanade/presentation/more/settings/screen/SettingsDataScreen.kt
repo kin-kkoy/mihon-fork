@@ -43,6 +43,7 @@ import eu.kanade.presentation.more.settings.screen.data.CreateBackupScreen
 import eu.kanade.presentation.more.settings.screen.data.RestoreBackupScreen
 import eu.kanade.presentation.more.settings.screen.data.StorageInfo
 import eu.kanade.presentation.more.settings.screen.data.StorageUsageBreakdown
+import eu.kanade.presentation.more.settings.screen.data.TransferScreen
 import eu.kanade.presentation.more.settings.widget.BasePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.PrefsHorizontalPadding
 import eu.kanade.presentation.util.relativeTimeSpanString
@@ -249,6 +250,13 @@ object SettingsDataScreen : SearchableSettings {
                         },
                     )
                 },
+
+                // Fork: everything in one file, for switching phones
+                Preference.PreferenceItem.TextPreference(
+                    title = "Move to new phone",
+                    subtitle = "One file with everything: library, settings, extensions, covers and downloads",
+                    onClick = { navigator.push(TransferScreen()) },
+                ),
 
                 // Automatic backups
                 Preference.PreferenceItem.ListPreference(

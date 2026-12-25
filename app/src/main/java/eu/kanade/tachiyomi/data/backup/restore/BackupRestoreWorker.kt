@@ -111,7 +111,8 @@ class BackupRestoreWorker(private val context: Context, workerParams: WorkerPara
     }
 }
 
-private const val TAG = "BackupRestore"
+internal const val RESTORE_WORK_NAME = "BackupRestore"
+private const val TAG = RESTORE_WORK_NAME
 
 private const val LOCATION_URI_KEY = "location_uri" // String
 private const val SYNC_KEY = "sync" // Boolean

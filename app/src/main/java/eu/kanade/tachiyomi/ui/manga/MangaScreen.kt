@@ -37,6 +37,8 @@ import eu.kanade.presentation.manga.components.EntryRef
 import eu.kanade.presentation.manga.components.MangaCoverDialog
 import eu.kanade.presentation.manga.components.ScanlatorFilterDialog
 import eu.kanade.presentation.manga.components.SetIntervalDialog
+import eu.kanade.presentation.security.OtherSideBlockedScreen
+import eu.kanade.presentation.security.rememberIsEntryBlocked
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
@@ -78,6 +80,19 @@ class MangaScreen(
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
+
+        when (rememberIsEntryBlocked(mangaId)) {
+            null -> {
+                LoadingScreen()
+                return
+            }
+            true -> {
+                OtherSideBlockedScreen(navigateUp = navigator::pop)
+                return
+            }
+            false -> Unit
+        }
+
         val context = LocalContext.current
         val haptic = LocalHapticFeedback.current
         val scope = rememberCoroutineScope()

@@ -11,6 +11,9 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.browse.GlobalSearchScreen
+import eu.kanade.presentation.security.OtherSideCrossoverButton
+import eu.kanade.presentation.security.OtherSideRevealBox
+import eu.kanade.presentation.security.rememberOtherSideReveal
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
@@ -53,22 +56,34 @@ class GlobalSearchScreen(
                 }
             }
         } else {
-            GlobalSearchScreen(
-                state = state,
-                navigateUp = navigator::pop,
-                onChangeSearchQuery = viewModel::updateSearchQuery,
-                onSearch = { viewModel.search() },
-                getManga = { viewModel.getManga(it) },
-                onToggleSource = viewModel::toggleSource,
-                onSelectAll = { viewModel.setSelectedSources(state.enabledSources.map { s -> s.id }.toSet()) },
-                onSelectNone = { viewModel.setSelectedSources(emptySet()) },
-                onToggleResults = viewModel::toggleFilterResults,
-                onClickSource = {
-                    navigator.push(BrowseSourceScreen(it.id, state.searchQuery))
-                },
-                onClickItem = { navigator.push(MangaScreen(it.id, true)) },
-                onLongClickItem = { navigator.push(MangaScreen(it.id, true)) },
-            )
+            val otherSide by viewModel.otherSideMode.collectAsState()
+            val reveal = rememberOtherSideReveal()
+
+            OtherSideRevealBox(reveal = reveal, otherSide = otherSide) {
+                GlobalSearchScreen(
+                    state = state,
+                    navigateUp = navigator::pop,
+                    onChangeSearchQuery = viewModel::updateSearchQuery,
+                    onSearch = { viewModel.search() },
+                    getManga = { viewModel.getManga(it) },
+                    onToggleSource = viewModel::toggleSource,
+                    onSelectAll = { viewModel.setSelectedSources(state.enabledSources.map { s -> s.id }.toSet()) },
+                    onSelectNone = { viewModel.setSelectedSources(emptySet()) },
+                    onToggleResults = viewModel::toggleFilterResults,
+                    onClickSource = {
+                        navigator.push(BrowseSourceScreen(it.id, state.searchQuery))
+                    },
+                    onClickItem = { navigator.push(MangaScreen(it.id, true)) },
+                    onLongClickItem = { navigator.push(MangaScreen(it.id, true)) },
+                    otherSideAction = {
+                        OtherSideCrossoverButton(
+                            active = otherSide,
+                            reveal = reveal,
+                            onToggle = viewModel::toggleOtherSide,
+                        )
+                    },
+                )
+            }
         }
     }
 }

@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.data.backup.restore.restorers
 import android.content.Context
 import android.util.Log
 import dev.zacsweers.metro.Inject
+import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateWorker
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
@@ -28,19 +30,55 @@ class PreferenceRestorer(
     private val context: Context,
     private val getCategories: GetCategories,
     private val preferenceStore: PreferenceStore,
+    private val securityPreferences: SecurityPreferences,
+    private val sourcePreferences: SourcePreferences,
 ) {
     suspend fun restoreApp(
         preferences: List<BackupPreference>,
         backupCategories: List<BackupCategory>?,
     ) {
+        val (otherSidePreferences, otherPreferences) = preferences.partition { it.key in otherSideLockKeys }
+        restoreOtherSideLock(otherSidePreferences)
         restorePreferences(
-            preferences,
+            otherPreferences,
             preferenceStore,
             backupCategories,
         )
 
         LibraryUpdateWorker.setupTask(context)
         BackupCreateWorker.setupTask(context)
+    }
+
+    private val otherSideLockKeys = setOf(
+        securityPreferences.otherSideRepressedUntil.key(),
+        securityPreferences.otherSidePinHash.key(),
+        securityPreferences.otherSideLockAfter.key(),
+        sourcePreferences.otherSideSourceIds.key(),
+    )
+
+    /**
+     * Fork: restoring a backup can bring an OtherSide lock along or extend it, but never loosen the one in place.
+     */
+    private fun restoreOtherSideLock(preferences: List<BackupPreference>) {
+        val values = preferences.associate { it.key to it.value }
+        val wasRepressed = securityPreferences.otherSideRepressedUntil.get() > 0
+
+        securityPreferences.otherSideRepressedUntil.let { pref ->
+            val until = (values[pref.key()] as? LongPreferenceValue)?.value ?: 0L
+            if (until > pref.get()) pref.set(until)
+        }
+
+        if (securityPreferences.otherSidePinHash.get().isEmpty()) {
+            (values[securityPreferences.otherSidePinHash.key()] as? StringPreferenceValue)
+                ?.let { securityPreferences.otherSidePinHash.set(it.value) }
+            (values[securityPreferences.otherSideLockAfter.key()] as? IntPreferenceValue)
+                ?.let { securityPreferences.otherSideLockAfter.set(it.value) }
+        }
+
+        sourcePreferences.otherSideSourceIds.let { pref ->
+            val ids = (values[pref.key()] as? StringSetPreferenceValue)?.value ?: return@let
+            pref.set(if (wasRepressed) pref.get() + ids else ids)
+        }
     }
 
     suspend fun restoreSource(preferences: List<BackupSourcePreferences>) {

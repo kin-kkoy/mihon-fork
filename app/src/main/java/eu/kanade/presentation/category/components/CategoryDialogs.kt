@@ -66,10 +66,11 @@ import tachiyomi.presentation.core.i18n.stringResource
 @Composable
 fun CategoryCreateDialog(
     onDismissRequest: () -> Unit,
-    onCreate: (String) -> Unit,
+    onCreate: (name: String, finished: Boolean) -> Unit,
     categories: List<String>,
 ) {
     var name by remember { mutableStateOf("") }
+    var finished by remember { mutableStateOf(false) }
 
     val focusRequester = remember { FocusRequester() }
     val nameAlreadyExists = remember(name) { categories.contains(name) }
@@ -80,7 +81,7 @@ fun CategoryCreateDialog(
             TextButton(
                 enabled = name.isNotEmpty() && !nameAlreadyExists,
                 onClick = {
-                    onCreate(name)
+                    onCreate(name, finished)
                     onDismissRequest()
                 },
             ) {
@@ -96,25 +97,28 @@ fun CategoryCreateDialog(
             Text(text = stringResource(MR.strings.action_add_category))
         },
         text = {
-            OutlinedTextField(
-                modifier = Modifier
-                    .focusRequester(focusRequester),
-                value = name,
-                onValueChange = { name = it },
-                label = {
-                    Text(text = stringResource(MR.strings.name))
-                },
-                supportingText = {
-                    val msgRes = if (name.isNotEmpty() && nameAlreadyExists) {
-                        MR.strings.error_category_exists
-                    } else {
-                        MR.strings.information_required_plain
-                    }
-                    Text(text = stringResource(msgRes))
-                },
-                isError = name.isNotEmpty() && nameAlreadyExists,
-                singleLine = true,
-            )
+            Column {
+                OutlinedTextField(
+                    modifier = Modifier
+                        .focusRequester(focusRequester),
+                    value = name,
+                    onValueChange = { name = it },
+                    label = {
+                        Text(text = stringResource(MR.strings.name))
+                    },
+                    supportingText = {
+                        val msgRes = if (name.isNotEmpty() && nameAlreadyExists) {
+                            MR.strings.error_category_exists
+                        } else {
+                            MR.strings.information_required_plain
+                        }
+                        Text(text = stringResource(msgRes))
+                    },
+                    isError = name.isNotEmpty() && nameAlreadyExists,
+                    singleLine = true,
+                )
+                FinishedCheckbox(checked = finished, onCheckedChange = { finished = it })
+            }
         },
     )
 
@@ -126,13 +130,15 @@ fun CategoryCreateDialog(
 @Composable
 fun CategoryRenameDialog(
     onDismissRequest: () -> Unit,
-    onRename: (String) -> Unit,
+    onConfirm: (name: String, finished: Boolean) -> Unit,
     categories: List<String>,
     category: String,
+    finished: Boolean,
 ) {
     var name by remember { mutableStateOf(category) }
-    var valueHasChanged by remember { mutableStateOf(false) }
+    var isFinished by remember { mutableStateOf(finished) }
 
+    val nameHasChanged = name != category
     val focusRequester = remember { FocusRequester() }
     val nameAlreadyExists = remember(name) { categories.contains(name) }
 
@@ -140,9 +146,10 @@ fun CategoryRenameDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             TextButton(
-                enabled = valueHasChanged && name.isNotEmpty() && !nameAlreadyExists,
+                enabled = name.isNotEmpty() &&
+                    (if (nameHasChanged) !nameAlreadyExists else isFinished != finished),
                 onClick = {
-                    onRename(name)
+                    onConfirm(name, isFinished)
                     onDismissRequest()
                 },
             ) {
@@ -158,30 +165,54 @@ fun CategoryRenameDialog(
             Text(text = stringResource(MR.strings.action_rename_category))
         },
         text = {
-            OutlinedTextField(
-                modifier = Modifier.focusRequester(focusRequester),
-                value = name,
-                onValueChange = {
-                    valueHasChanged = name != it
-                    name = it
-                },
-                label = { Text(text = stringResource(MR.strings.name)) },
-                supportingText = {
-                    val msgRes = if (valueHasChanged && nameAlreadyExists) {
-                        MR.strings.error_category_exists
-                    } else {
-                        MR.strings.information_required_plain
-                    }
-                    Text(text = stringResource(msgRes))
-                },
-                isError = valueHasChanged && nameAlreadyExists,
-                singleLine = true,
-            )
+            Column {
+                OutlinedTextField(
+                    modifier = Modifier.focusRequester(focusRequester),
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(text = stringResource(MR.strings.name)) },
+                    supportingText = {
+                        val msgRes = if (nameHasChanged && nameAlreadyExists) {
+                            MR.strings.error_category_exists
+                        } else {
+                            MR.strings.information_required_plain
+                        }
+                        Text(text = stringResource(msgRes))
+                    },
+                    isError = nameHasChanged && nameAlreadyExists,
+                    singleLine = true,
+                )
+                FinishedCheckbox(checked = isFinished, onCheckedChange = { isFinished = it })
+            }
         },
     )
 
     LaunchedEffect(focusRequester) {
         focusRequester.requestFocus()
+    }
+}
+
+@Composable
+private fun FinishedCheckbox(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = MaterialTheme.padding.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Column(modifier = Modifier.padding(start = MaterialTheme.padding.medium)) {
+            Text(text = "Finished entries")
+            Text(
+                text = "Library updates skip this category. Pull to refresh inside it to check it anyway.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

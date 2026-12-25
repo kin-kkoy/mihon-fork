@@ -57,7 +57,11 @@ class CategoryScreen : Screen() {
             is CategoryDialog.Rename -> {
                 CategoryRenameDialog(
                     onDismissRequest = viewModel::dismissDialog,
-                    onRename = { viewModel.renameCategory(dialog.category, it) },
+                    onConfirm = { name, finished ->
+                        if (name != dialog.category.name) viewModel.renameCategory(dialog.category, name)
+                        viewModel.setFinished(dialog.category, finished)
+                    },
+                    finished = dialog.category.id.toString() in successState.finishedCategoryIds,
                     categories = successState.categories.fastMap { it.name },
                     category = dialog.category.name,
                 )

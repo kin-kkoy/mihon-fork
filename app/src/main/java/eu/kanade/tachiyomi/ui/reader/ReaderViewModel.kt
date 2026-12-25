@@ -25,6 +25,7 @@ import eu.kanade.domain.manga.interactor.SetMangaViewerFlags
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.manga.model.readerOrientation
 import eu.kanade.domain.manga.model.readingMode
+import eu.kanade.domain.otherside.OtherSideEntries
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -49,6 +50,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import eu.kanade.tachiyomi.ui.security.RepressManager
 import eu.kanade.tachiyomi.util.chapter.filterDownloaded
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
 import eu.kanade.tachiyomi.util.editCover
@@ -130,6 +132,7 @@ class ReaderViewModel(
     private val downloadCache: DownloadCache,
     val chapterPinStore: ChapterPinStore,
     private val chapterArrangeStore: ChapterArrangeStore,
+    private val otherSideEntries: OtherSideEntries,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -356,6 +359,10 @@ class ReaderViewModel(
         withContext(Dispatchers.IO) {
             try {
                 val manga = getManga.await(mangaId) ?: error("Requested manga of id $mangaId not found")
+                // Every way into the reader ends up here, whatever screen or notification it came from
+                if (RepressManager.isRepressed && otherSideEntries.isOtherSide(manga)) {
+                    error("Blocked while OtherSide is repressed")
+                }
                 val source = sourceManager.getOrStub(manga.source)
                 incognitoMode = getIncognitoState.await(manga.source)
                 mutableState.update { it.copy(manga = manga, source = source) }

@@ -15,6 +15,9 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import cafe.adriel.voyager.navigator.tab.LocalTabNavigator
 import cafe.adriel.voyager.navigator.tab.TabOptions
 import dev.zacsweers.metrox.viewmodel.metroViewModel
+import eu.kanade.presentation.security.OtherSideCrossoverButton
+import eu.kanade.presentation.security.OtherSideRevealBox
+import eu.kanade.presentation.security.rememberOtherSideReveal
 import eu.kanade.presentation.updates.UpdateScreen
 import eu.kanade.presentation.updates.UpdatesDeleteConfirmationDialog
 import eu.kanade.presentation.updates.UpdatesFilterDialog
@@ -58,27 +61,39 @@ data object UpdatesTab : Tab {
         val settingsViewModel = metroViewModel<UpdatesSettingsViewModel>()
         val state by viewModel.state.collectAsStateWithLifecycle()
 
-        UpdateScreen(
-            state = state,
-            snackbarHostState = viewModel.snackbarHostState,
-            lastUpdated = viewModel.lastUpdated,
-            onClickCover = { item -> navigator.push(MangaScreen(item.update.mangaId)) },
-            onSelectAll = viewModel::toggleAllSelection,
-            onInvertSelection = viewModel::invertSelection,
-            onUpdateLibrary = viewModel::updateLibrary,
-            onDownloadChapter = viewModel::downloadChapters,
-            onMultiBookmarkClicked = viewModel::bookmarkUpdates,
-            onMultiMarkAsReadClicked = viewModel::markUpdatesRead,
-            onMultiDeleteClicked = viewModel::showConfirmDeleteChapters,
-            onUpdateSelected = viewModel::toggleSelection,
-            onOpenChapter = {
-                val intent = ReaderActivity.newIntent(context, it.update.mangaId, it.update.chapterId)
-                context.startActivity(intent)
-            },
-            onCalendarClicked = { navigator.push(UpcomingScreen()) },
-            onFilterClicked = viewModel::showFilterDialog,
-            hasActiveFilters = state.hasActiveFilters,
-        )
+        val otherSide by viewModel.otherSideMode.collectAsStateWithLifecycle()
+        val reveal = rememberOtherSideReveal()
+
+        OtherSideRevealBox(reveal = reveal, otherSide = otherSide) {
+            UpdateScreen(
+                state = state,
+                snackbarHostState = viewModel.snackbarHostState,
+                lastUpdated = viewModel.lastUpdated,
+                onClickCover = { item -> navigator.push(MangaScreen(item.update.mangaId)) },
+                onSelectAll = viewModel::toggleAllSelection,
+                onInvertSelection = viewModel::invertSelection,
+                onUpdateLibrary = viewModel::updateLibrary,
+                onDownloadChapter = viewModel::downloadChapters,
+                onMultiBookmarkClicked = viewModel::bookmarkUpdates,
+                onMultiMarkAsReadClicked = viewModel::markUpdatesRead,
+                onMultiDeleteClicked = viewModel::showConfirmDeleteChapters,
+                onUpdateSelected = viewModel::toggleSelection,
+                onOpenChapter = {
+                    val intent = ReaderActivity.newIntent(context, it.update.mangaId, it.update.chapterId)
+                    context.startActivity(intent)
+                },
+                onCalendarClicked = { navigator.push(UpcomingScreen()) },
+                onFilterClicked = viewModel::showFilterDialog,
+                hasActiveFilters = state.hasActiveFilters,
+                otherSideAction = {
+                    OtherSideCrossoverButton(
+                        active = otherSide,
+                        reveal = reveal,
+                        onToggle = viewModel::toggleOtherSide,
+                    )
+                },
+            )
+        }
 
         val onDismissDialog = { viewModel.setDialog(null) }
         when (val dialog = state.dialog) {

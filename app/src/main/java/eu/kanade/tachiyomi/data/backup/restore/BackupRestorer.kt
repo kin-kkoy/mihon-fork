@@ -5,6 +5,7 @@ import android.net.Uri
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.backup.BackupDecoder
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
@@ -12,11 +13,13 @@ import eu.kanade.tachiyomi.data.backup.models.BackupExtensionStore
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSource
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.backup.models.LongPreferenceValue
 import eu.kanade.tachiyomi.data.backup.restore.restorers.CategoriesRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.download.DownloadCache
+import eu.kanade.tachiyomi.ui.security.RepressManager
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -53,6 +56,7 @@ class BackupRestorer(
     private val backupDecoder: BackupDecoder,
     private val sourceManager: SourceManager,
     private val stubSourceRepository: StubSourceRepository,
+    private val securityPreferences: SecurityPreferences,
 ) {
 
     @AssistedFactory
@@ -69,7 +73,8 @@ class BackupRestorer(
      */
     private var sourceMapping: Map<Long, String> = emptyMap()
 
-    suspend fun restore(uri: Uri, options: RestoreOptions) {
+    /** Returns how many errors there were; they're written to the log the notification opens. */
+    suspend fun restore(uri: Uri, options: RestoreOptions): Int {
         val startTime = System.currentTimeMillis()
 
         restoreFromFile(uri, options)
@@ -94,10 +99,19 @@ class BackupRestorer(
             logFile.name,
             isSync,
         )
+        return errors.size
     }
 
-    private suspend fun restoreFromFile(uri: Uri, options: RestoreOptions) {
+    private suspend fun restoreFromFile(uri: Uri, requestedOptions: RestoreOptions) {
         val (entryCount, backup) = backupDecoder.decodeMetadata(uri)
+
+        // Fork: without the categories and settings, OtherSide entries would land in the normal library, so a
+        // repression on either end always brings them along
+        val repressed = RepressManager.isRepressed || backup.backupPreferences.any {
+            it.key == securityPreferences.otherSideRepressedUntil.key() &&
+                ((it.value as? LongPreferenceValue)?.value ?: 0L) > 0L
+        }
+        val options = if (repressed) requestedOptions.copy(categories = true, appSettings = true) else requestedOptions
 
         // Store source mapping for error messages
         val backupMaps = backup.backupSources

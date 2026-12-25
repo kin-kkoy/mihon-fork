@@ -72,7 +72,13 @@ class LibraryPreferences(
     )
 
     val otherSideCategoryIds: Preference<Set<String>> = preferenceStore.getStringSet(
-        "otherside_category_ids",
+        OTHER_SIDE_CATEGORIES_PREF_KEY,
+        emptySet(),
+    )
+
+    // Fork: categories of finished entries, which library updates skip
+    val finishedCategoryIds: Preference<Set<String>> = preferenceStore.getStringSet(
+        FINISHED_CATEGORIES_PREF_KEY,
         emptySet(),
     )
 
@@ -254,10 +260,16 @@ class LibraryPreferences(
         const val DEFAULT_CATEGORY_PREF_KEY = "default_category"
         private const val LIBRARY_UPDATE_CATEGORIES_PREF_KEY = "library_update_categories"
         private const val LIBRARY_UPDATE_CATEGORIES_EXCLUDE_PREF_KEY = "library_update_categories_exclude"
+        private const val OTHER_SIDE_CATEGORIES_PREF_KEY = "otherside_category_ids"
+        private const val FINISHED_CATEGORIES_PREF_KEY = "fork_finished_category_ids"
+
+        /** Hold category ids, which a backup restore has to map to the ids of the restored categories. */
         val categoryPreferenceKeys = setOf(
             DEFAULT_CATEGORY_PREF_KEY,
             LIBRARY_UPDATE_CATEGORIES_PREF_KEY,
             LIBRARY_UPDATE_CATEGORIES_EXCLUDE_PREF_KEY,
+            OTHER_SIDE_CATEGORIES_PREF_KEY,
+            FINISHED_CATEGORIES_PREF_KEY,
         )
     }
 }

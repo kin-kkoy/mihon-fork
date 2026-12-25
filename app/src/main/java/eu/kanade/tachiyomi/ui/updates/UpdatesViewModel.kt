@@ -17,12 +17,14 @@ import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.chapter.interactor.SetReadStatus
+import eu.kanade.domain.otherside.OtherSideEntries
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.updates.UpdatesUiModel
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
+import eu.kanade.tachiyomi.ui.security.RepressManager
 import eu.kanade.tachiyomi.util.lang.toLocalDate
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -81,6 +84,7 @@ class UpdatesViewModel(
     private val getChapter: GetChapter,
     private val libraryPreferences: LibraryPreferences,
     private val updatesPreferences: UpdatesPreferences,
+    private val otherSideEntries: OtherSideEntries,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -160,6 +164,24 @@ class UpdatesViewModel(
         }
         .distinctUntilChanged()
 
+    private val _otherSideMode = otherSideEntries.modeIn(viewModelScope)
+
+    /** Whether the OtherSide's updates are listed instead of the normal ones. */
+    val otherSideMode = _otherSideMode.asStateFlow()
+
+    fun toggleOtherSide() {
+        toggleAllSelection(false)
+        _otherSideMode.update { !it && !RepressManager.isRepressed }
+    }
+
+    private fun Flow<List<UpdatesWithRelations>>.onCurrentSide() = combine(
+        this,
+        otherSideEntries.subscribe(),
+        _otherSideMode,
+    ) { updates, classifier, otherSide ->
+        updates.fastFilter { classifier.isOtherSide(it.mangaId, it.sourceId) == otherSide }
+    }
+
     private val updateItems = combine(
         // needed for SQL filters (unread, started, bookmarked, etc)
         getUpdatesItemPreferenceFlow()
@@ -173,7 +195,7 @@ class UpdatesViewModel(
                     hideExcludedScanlators = it.filterExcludedScanlators,
                     includedCategories = it.filterIncludedCategories,
                     excludedCategories = it.filterExcludedCategories,
-                ).distinctUntilChanged()
+                ).distinctUntilChanged().onCurrentSide()
             },
         downloadCache.changes.pausedWhileUnsubscribed(),
         downloadManager.queueState.pausedWhileUnsubscribed(),

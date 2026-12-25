@@ -8,6 +8,7 @@ import dev.zacsweers.metro.SingleIn
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.download.interactor.EnforceDownloadSizeCap
 import eu.kanade.domain.manga.model.getComicInfo
+import eu.kanade.domain.otherside.OtherSideEntries
 import eu.kanade.tachiyomi.data.cache.ChapterCache
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.data.library.LibraryUpdateNotifier
@@ -91,6 +92,7 @@ class Downloader(
     private val getCategories: GetCategories,
     private val store: DownloadStore,
     private val notifier: DownloadNotifier,
+    private val otherSideEntries: OtherSideEntries,
     // Lazy: EnforceDownloadSizeCap depends on DownloadManager, which depends on this class
     private val enforceDownloadSizeCap: Lazy<EnforceDownloadSizeCap>,
 ) {
@@ -439,21 +441,18 @@ class Downloader(
      * @param pagesStarted completed once every page has a slot.
      */
     private suspend fun downloadChapter(download: Download, slots: Semaphore, pagesStarted: CompletableDeferred<Unit>) {
+        download.hideFromNotifications = otherSideEntries.isOtherSide(download.manga)
+
         val mangaDir = provider.getMangaDir(download.manga.title, download.source).getOrElse { e ->
             download.status = Download.State.ERROR
-            notifier.onError(e.message, download.chapter.name, download.manga.title, download.manga.id)
+            notifier.onError(e.message, download)
             return
         }
 
         val availSpace = DiskUtil.getAvailableStorageSpace(mangaDir)
         if (availSpace != -1L && availSpace < MIN_DISK_SPACE) {
             download.status = Download.State.ERROR
-            notifier.onError(
-                context.stringResource(MR.strings.download_insufficient_space),
-                download.chapter.name,
-                download.manga.title,
-                download.manga.id,
-            )
+            notifier.onError(context.stringResource(MR.strings.download_insufficient_space), download)
             return
         }
 
@@ -544,7 +543,7 @@ class Downloader(
             // If the page list threw, it will resume here
             logcat(LogPriority.ERROR, error)
             download.status = Download.State.ERROR
-            notifier.onError(error.message, download.chapter.name, download.manga.title, download.manga.id)
+            notifier.onError(error.message, download)
         }
     }
 
@@ -593,7 +592,7 @@ class Downloader(
             // Mark this page as error and allow to download the remaining
             page.progress = 0
             page.status = Page.State.Error(e)
-            notifier.onError(e.message, download.chapter.name, download.manga.title, download.manga.id)
+            notifier.onError(e.message, download)
         }
     }
 

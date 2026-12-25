@@ -31,6 +31,7 @@ fun GlobalSearchScreen(
     onClickSource: (Source) -> Unit,
     onClickItem: (Manga) -> Unit,
     onLongClickItem: (Manga) -> Unit,
+    otherSideAction: @Composable () -> Unit = {},
 ) {
     Scaffold(
         topBar = { scrollBehavior ->
@@ -50,6 +51,7 @@ fun GlobalSearchScreen(
                 onlyShowHasResults = state.onlyShowHasResults,
                 onToggleResults = onToggleResults,
                 scrollBehavior = scrollBehavior,
+                otherSideAction = otherSideAction,
             )
         },
     ) { paddingValues ->

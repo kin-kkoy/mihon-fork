@@ -10,6 +10,7 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.service.ChapterArrangeStore
 import eu.kanade.domain.chapter.service.ChapterPinStore
 import eu.kanade.domain.extension.interactor.TrustExtension
+import eu.kanade.domain.otherside.OtherSideEntries
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.App
@@ -26,6 +27,7 @@ import eu.kanade.tachiyomi.data.download.TempCacheCleanupJob
 import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
 import eu.kanade.tachiyomi.data.library.MetadataUpdateWorker
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
+import eu.kanade.tachiyomi.data.transfer.TransferWorker
 import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.api.ExtensionAutoUpdateWorker
@@ -69,6 +71,7 @@ interface AppGraph : ViewModelGraph {
     fun inject(metadataUpdateWorker: MetadataUpdateWorker)
     fun inject(backupRestoreWorker: BackupRestoreWorker)
     fun inject(backupCreateWorker: BackupCreateWorker)
+    fun inject(transferWorker: TransferWorker)
     fun inject(downloadWorker: DownloadWorker)
     fun inject(tempCacheCleanupJob: TempCacheCleanupJob)
     fun inject(notificationReceiver: NotificationReceiver)
@@ -95,6 +98,9 @@ interface AppGraph : ViewModelGraph {
     // Fork: chapter pins/sections/notes and custom chapter order/hidden chapters
     val chapterPinStore: ChapterPinStore
     val chapterArrangeStore: ChapterArrangeStore
+
+    // Fork: which entries are OtherSide
+    val otherSideEntries: OtherSideEntries
 
     val crashLogUtil: CrashLogUtil
 

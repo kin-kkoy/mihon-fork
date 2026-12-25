@@ -21,6 +21,9 @@ import eu.kanade.presentation.history.HistoryScreen
 import eu.kanade.presentation.history.components.HistoryDeleteAllDialog
 import eu.kanade.presentation.history.components.HistoryDeleteDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
+import eu.kanade.presentation.security.OtherSideCrossoverButton
+import eu.kanade.presentation.security.OtherSideRevealBox
+import eu.kanade.presentation.security.rememberOtherSideReveal
 import eu.kanade.presentation.util.Tab
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
@@ -65,15 +68,27 @@ data object HistoryTab : Tab {
         val viewModel = metroViewModel<HistoryViewModel>()
         val state by viewModel.state.collectAsStateWithLifecycle()
 
-        HistoryScreen(
-            state = state,
-            snackbarHostState = snackbarHostState,
-            onSearchQueryChange = viewModel::updateSearchQuery,
-            onClickCover = { navigator.push(MangaScreen(it)) },
-            onClickResume = viewModel::getNextChapterForManga,
-            onDialogChange = viewModel::setDialog,
-            onClickFavorite = viewModel::addFavorite,
-        )
+        val otherSide by viewModel.otherSideMode.collectAsStateWithLifecycle()
+        val reveal = rememberOtherSideReveal()
+
+        OtherSideRevealBox(reveal = reveal, otherSide = otherSide) {
+            HistoryScreen(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                onSearchQueryChange = viewModel::updateSearchQuery,
+                onClickCover = { navigator.push(MangaScreen(it)) },
+                onClickResume = viewModel::getNextChapterForManga,
+                onDialogChange = viewModel::setDialog,
+                onClickFavorite = viewModel::addFavorite,
+                otherSideAction = {
+                    OtherSideCrossoverButton(
+                        active = otherSide,
+                        reveal = reveal,
+                        onToggle = viewModel::toggleOtherSide,
+                    )
+                },
+            )
+        }
 
         val onDismissRequest = { viewModel.setDialog(null) }
         when (val dialog = state.dialog) {

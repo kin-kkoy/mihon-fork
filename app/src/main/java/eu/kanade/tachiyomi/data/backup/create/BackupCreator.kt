@@ -32,8 +32,6 @@ import okio.sink
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.backup.service.BackupPreferences
-import tachiyomi.domain.category.interactor.GetCategories
-import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.GetFavorites
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
@@ -58,15 +56,19 @@ class BackupCreator(
     private val extensionStoresBackupCreator: ExtensionStoresBackupCreator,
     private val sourcesBackupCreator: SourcesBackupCreator,
     private val backupFileValidator: BackupFileValidator,
-    private val getCategories: GetCategories,
-    private val libraryPreferences: LibraryPreferences,
 ) {
     @AssistedFactory
     fun interface Factory {
         fun create(isAutoBackup: Boolean): BackupCreator
     }
 
-    suspend fun backup(uri: Uri, options: BackupOptions): String {
+    suspend fun backup(uri: Uri, requestedOptions: BackupOptions): String {
+        // Fork: while OtherSide is repressed, a backup always carries what the restore needs to keep it that way
+        val options = if (RepressManager.isRepressed) {
+            requestedOptions.copy(categories = true, appSettings = true)
+        } else {
+            requestedOptions
+        }
         var file: UniFile? = null
         try {
             file = if (isAutoBackup) {
@@ -91,7 +93,7 @@ class BackupCreator(
             }
 
             val nonFavoriteManga = if (options.readEntries) mangaRepository.getReadMangaNotInLibrary() else emptyList()
-            val mangas = withoutRepressedOtherSide(getFavorites.await() + nonFavoriteManga)
+            val mangas = getFavorites.await() + nonFavoriteManga
             val backupManga = backupMangas(mangas, options)
 
             file.openOutputStream()
@@ -134,19 +136,6 @@ class BackupCreator(
             logcat(LogPriority.ERROR, e)
             file?.delete()
             throw e
-        }
-    }
-
-    /**
-     * While OtherSide is repressed, its entries are left out of backups.
-     */
-    private suspend fun withoutRepressedOtherSide(mangas: List<Manga>): List<Manga> {
-        if (!RepressManager.isRepressed) return mangas
-
-        val otherSideCategoryIds = libraryPreferences.otherSideCategoryIds.get()
-        if (otherSideCategoryIds.isEmpty()) return mangas
-        return mangas.filterNot { manga ->
-            getCategories.await(manga.id).any { it.id.toString() in otherSideCategoryIds }
         }
     }
 

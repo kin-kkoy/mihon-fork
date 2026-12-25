@@ -8,10 +8,13 @@ import androidx.lifecycle.viewModelScope
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.ui.security.RepressManager
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -56,7 +59,6 @@ abstract class SearchViewModel(
     private val enabledLanguages = sourcePreferences.enabledLanguages.get()
     private val disabledSources = sourcePreferences.disabledSources.get()
     protected val pinnedSources = sourcePreferences.pinnedSources.get()
-    protected val selectedSourcesPref = sourcePreferences.globalSearchSelectedSources
 
     private var lastQuery: String? = null
 
@@ -67,7 +69,9 @@ abstract class SearchViewModel(
      * Started lazily (by [loadSources] or the first [search]) so it never runs before a subclass
      * has finished constructing: [getEnabledSources] may read subclass properties.
      */
-    private val sourcesSetup = viewModelScope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+    private val sourcesSetup = viewModelScope.async(Dispatchers.IO, start = CoroutineStart.LAZY) { setUpSources() }
+
+    private suspend fun setUpSources() {
         val enabledSources = getEnabledSources()
         val selected = getInitialSelectedSourceIds(enabledSources)
         state.update { it.copy(enabledSources = enabledSources, selectedSourceIds = selected) }
@@ -103,6 +107,7 @@ abstract class SearchViewModel(
     open suspend fun getEnabledSources(): List<Source> {
         return sourceManager.getAll()
             .filter { (it.lang in enabledLanguages || it.isLocal()) && "${it.id}" !in disabledSources }
+            .filterNot { RepressManager.isRepressed && "${it.id}" in preferences.otherSideSourceIds.get() }
             .sortedWith(
                 compareBy(
                     { "${it.id}" !in pinnedSources },
@@ -185,14 +190,31 @@ abstract class SearchViewModel(
         toAdd.forEach { id -> enabledById[id]?.let { searchSingleSource(it) } }
     }
 
-    private fun persistSelection(ids: Set<Long>) {
-        selectedSourcesPref.set(ids.map { it.toString() }.toSet())
-    }
+    protected open fun persistSelection(ids: Set<Long>) = Unit
 
     fun search() {
         val query = state.value.searchQuery
         if (query.isNullOrBlank()) return
         if (this.lastQuery == query) return
+        startSearch(query)
+    }
+
+    /** Reloads the source list and selection, and repeats the last search on the new selection. */
+    protected fun reloadSources() {
+        searchJob?.cancel()
+        cancelSourceJobs()
+        updateItems(emptyMap())
+
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
+            // Let the first setup finish, or it could overwrite this one
+            sourcesSetup.await()
+            setUpSources()
+            val query = lastQuery ?: return@launch
+            searchSelectedSources(query)
+        }
+    }
+
+    private fun startSearch(query: String) {
         this.lastQuery = query
 
         // Cancel any in-flight per-source searches and start fresh for the current selection.
@@ -201,11 +223,15 @@ abstract class SearchViewModel(
 
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             sourcesSetup.await()
-            val sources = getSelectedSources()
-            if (!isActive) return@launch
-            updateItems(sources.associateWith { SearchItemResult.Loading })
-            sources.forEach { searchSingleSource(it, query) }
+            searchSelectedSources(query)
         }
+    }
+
+    private suspend fun searchSelectedSources(query: String) {
+        val sources = getSelectedSources()
+        currentCoroutineContext().ensureActive()
+        updateItems(sources.associateWith { SearchItemResult.Loading })
+        sources.forEach { searchSingleSource(it, query) }
     }
 
     private fun cancelSourceJobs() {

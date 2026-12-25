@@ -13,6 +13,7 @@ import eu.kanade.domain.source.interactor.ToggleSource
 import eu.kanade.domain.source.interactor.ToggleSourcePin
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.presentation.browse.SourceUiModel
+import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.ui.browse.OtherSideBrowseState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -22,8 +23,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.WhileSubscribed
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -43,7 +47,16 @@ class SourcesViewModel(
     private val toggleSource: ToggleSource,
     private val toggleSourcePin: ToggleSourcePin,
     private val sourcePreferences: SourcePreferences,
+    securityPreferences: SecurityPreferences,
 ) : ViewModel() {
+
+    init {
+        // Repressing from any other screen also sends Browse back to the normal side
+        securityPreferences.otherSideRepressedUntil.changes()
+            .filter { it > 0 }
+            .onEach { OtherSideBrowseState.enabled.value = false }
+            .launchIn(viewModelScope)
+    }
 
     private val _events = Channel<Event>(Int.MAX_VALUE)
     val events = _events.receiveAsFlow()

@@ -68,6 +68,7 @@ fun GlobalSearchToolbar(
     onlyShowHasResults: Boolean,
     onToggleResults: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
+    otherSideAction: @Composable () -> Unit = {},
 ) {
     Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
         Box {
@@ -119,6 +120,7 @@ fun GlobalSearchToolbar(
                     onSelectAll = onSelectAll,
                     onSelectNone = onSelectNone,
                 )
+                otherSideAction()
             }
         }
 

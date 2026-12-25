@@ -119,7 +119,7 @@ data object BrowseTab : Tab {
                 // Capture the OLD-themed frame, THEN flip the mode, then wipe a growing circle
                 // that reveals the NEW theme underneath the old snapshot. Icon + ripple are one.
                 val old = runCatching { graphicsLayer.toImageBitmap() }.getOrNull()
-                OtherSideBrowseState.enabled.update { !it }
+                OtherSideBrowseState.enabled.update { !it && !RepressManager.isRepressed }
                 oldSnapshot = old
                 revealing = old != null
                 if (old != null) {

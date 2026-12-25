@@ -11,18 +11,21 @@ import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.manga.interactor.UpdateManga
+import eu.kanade.domain.otherside.OtherSideEntries
 import eu.kanade.presentation.history.HistoryUiModel
+import eu.kanade.tachiyomi.ui.security.RepressManager
 import eu.kanade.tachiyomi.util.lang.toLocalDate
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -32,7 +35,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import logcat.LogPriority
-import mihon.core.metro.AppCoroutineScope
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.SubscriberGate
@@ -50,7 +52,6 @@ import tachiyomi.domain.manga.interactor.GetDuplicateLibraryManga
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaWithChapterCount
-import tachiyomi.domain.source.service.SourceManager
 import kotlin.time.Duration.Companion.seconds
 
 @Inject
@@ -66,6 +67,7 @@ class HistoryViewModel(
     private val removeHistory: RemoveHistory,
     private val setMangaCategories: SetMangaCategories,
     private val updateManga: UpdateManga,
+    private val otherSideEntries: OtherSideEntries,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -79,10 +81,18 @@ class HistoryViewModel(
 
     private val dialog = MutableStateFlow<Dialog?>(null)
 
+    private val _otherSideMode = otherSideEntries.modeIn(viewModelScope)
+
+    /** Whether the OtherSide's history is listed instead of the normal one. */
+    val otherSideMode = _otherSideMode.asStateFlow()
+
     private val history = searchQuery
         .flatMapLatest { query ->
-            getHistory.subscribe(query ?: "")
-                .distinctUntilChanged()
+            combine(
+                getHistory.subscribe(query ?: "").distinctUntilChanged(),
+                otherSideEntries.subscribe(),
+                _otherSideMode,
+            ) { history, classifier, otherSide -> history.onSide(classifier, otherSide) }
                 .catch { error ->
                     logcat(LogPriority.ERROR, error)
                     _events.send(Event.InternalError)
@@ -101,6 +111,15 @@ class HistoryViewModel(
     }
         .stateIn(viewModelScope + subscriberGate, subscriberGate.whileSubscribed(5.seconds), State())
 
+    private fun List<HistoryWithRelations>.onSide(
+        classifier: OtherSideEntries.Classifier,
+        otherSide: Boolean,
+    ) = filter { classifier.isOtherSide(it.mangaId, it.coverData.sourceId) == otherSide }
+
+    fun toggleOtherSide() {
+        _otherSideMode.update { !it && !RepressManager.isRepressed }
+    }
+
     private fun List<HistoryWithRelations>.toHistoryUiModels(): List<HistoryUiModel> {
         return map { HistoryUiModel.Item(it) }
             .insertSeparators { before, after ->
@@ -115,7 +134,12 @@ class HistoryViewModel(
     }
 
     suspend fun getNextChapter(): Chapter? {
-        return getNextChapters.await(onlyUnread = false).firstOrNull()
+        // The last read entry of the side being viewed, so resuming never opens one that's hidden here
+        val last = getHistory.subscribe("").first()
+            .onSide(otherSideEntries.await(), _otherSideMode.value)
+            .firstOrNull()
+            ?: return null
+        return getNextChapters.await(last.mangaId, last.chapterId, onlyUnread = false).firstOrNull()
     }
 
     fun getNextChapterForManga(mangaId: Long, chapterId: Long) {

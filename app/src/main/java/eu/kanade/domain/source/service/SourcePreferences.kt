@@ -92,6 +92,12 @@ class SourcePreferences(
         emptySet(),
     )
 
+    // Fork: the same for the OtherSide, so each side remembers its own ticked sources
+    val globalSearchSelectedOtherSideSources: Preference<Set<String>> = preferenceStore.getStringSet(
+        "global_search_selected_otherside_sources",
+        emptySet(),
+    )
+
     val migrationSources: Preference<List<Long>> = preferenceStore.getLongArray("migration_sources", emptyList())
 
     val migrationFlags: Preference<Set<MigrationFlag>> = preferenceStore.getObjectFromInt(

@@ -16,6 +16,7 @@ import eu.kanade.core.util.fastFilterNot
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.UpdateManga
+import eu.kanade.domain.otherside.OtherSideEntries
 import eu.kanade.presentation.library.components.LibraryToolbarTitle
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.tachiyomi.data.cache.CoverCache
@@ -23,6 +24,7 @@ import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.security.RepressManager
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
 import kotlinx.coroutines.CoroutineScope
@@ -90,6 +92,7 @@ class LibraryViewModel(
     private val sourceManager: SourceManager,
     private val downloadManager: DownloadManager,
     private val downloadCache: DownloadCache,
+    otherSideEntries: OtherSideEntries,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -103,7 +106,7 @@ class LibraryViewModel(
     private val activeCategoryIndex = MutableStateFlow(libraryPreferences.lastUsedCategory.get())
 
     // OtherSide session mode: starts hidden each launch.
-    private val otherSideMode = MutableStateFlow(false)
+    private val otherSideMode = otherSideEntries.modeIn(viewModelScope)
 
     // Shows only the categories that belong to the current OtherSide mode.
     // Normal mode: every category except those marked as OtherSide (the system category id 0 is always normal).
@@ -562,7 +565,7 @@ class LibraryViewModel(
      * Toggles the Library between normal mode and OtherSide (hidden second shelf) mode.
      */
     fun toggleOtherSide() {
-        otherSideMode.update { !it }
+        otherSideMode.update { !it && !RepressManager.isRepressed }
     }
 
     fun showSettingsDialog() {

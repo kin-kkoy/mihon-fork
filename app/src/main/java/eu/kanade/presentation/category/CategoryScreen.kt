@@ -74,6 +74,7 @@ fun CategoryScreen(
         CategoryContent(
             categories = state.categories,
             otherSideCategoryIds = state.otherSideCategoryIds,
+            finishedCategoryIds = state.finishedCategoryIds,
             lazyListState = lazyListState,
             paddingValues = paddingValues,
             onClickRename = onClickRename,
@@ -88,6 +89,7 @@ fun CategoryScreen(
 private fun CategoryContent(
     categories: List<Category>,
     otherSideCategoryIds: Set<String>,
+    finishedCategoryIds: Set<String>,
     lazyListState: LazyListState,
     paddingValues: PaddingValues,
     onClickRename: (Category) -> Unit,
@@ -139,6 +141,7 @@ private fun CategoryContent(
                     modifier = Modifier.animateItem(),
                     category = category,
                     isOtherSide = category.id.toString() in otherSideCategoryIds,
+                    isFinished = category.id.toString() in finishedCategoryIds,
                     onRename = { onClickRename(category) },
                     onDelete = { onClickDelete(category) },
                     onToggleOtherSide = { gate { onToggleOtherSide(category) } },

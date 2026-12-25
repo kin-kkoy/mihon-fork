@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import mihon.core.metro.AppCoroutineScope
+import tachiyomi.core.common.preference.getAndSet
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
 import tachiyomi.domain.category.interactor.DeleteCategory
 import tachiyomi.domain.category.interactor.GetCategories
@@ -54,11 +55,13 @@ class CategoryViewModel(
     val state: StateFlow<CategoryScreenState> = combine(
         getCategories.subscribe(),
         libraryPreferences.otherSideCategoryIds.changes(),
+        libraryPreferences.finishedCategoryIds.changes(),
         dialog,
-    ) { categories, otherSideIds, dialog ->
+    ) { categories, otherSideIds, finishedIds, dialog ->
         CategoryScreenState.Success(
             categories = categories.filterNot(Category::isSystemCategory),
             otherSideCategoryIds = otherSideIds,
+            finishedCategoryIds = finishedIds,
             dialog = dialog,
         )
     }
@@ -73,13 +76,23 @@ class CategoryViewModel(
         )
     }
 
-    fun createCategory(name: String) {
+    fun createCategory(name: String, finished: Boolean) {
         viewModelScope.launch {
             when (createCategoryWithName.await(name)) {
                 is CreateCategoryWithName.Result.InternalError -> _events.send(CategoryEvent.InternalError)
-                else -> {}
+                is CreateCategoryWithName.Result.Success -> {
+                    if (finished) {
+                        getCategories.await().lastOrNull { it.name == name }?.let { setFinished(it, true) }
+                    }
+                }
             }
         }
+    }
+
+    /** Marks the category's entries as finished, so library updates skip them. */
+    fun setFinished(category: Category, finished: Boolean) {
+        val id = category.id.toString()
+        libraryPreferences.finishedCategoryIds.getAndSet { if (finished) it + id else it - id }
     }
 
     fun deleteCategory(categoryId: Long) {
@@ -146,6 +159,7 @@ sealed interface CategoryScreenState {
     data class Success(
         val categories: List<Category>,
         val otherSideCategoryIds: Set<String> = emptySet(),
+        val finishedCategoryIds: Set<String> = emptySet(),
         val dialog: CategoryDialog? = null,
     ) : CategoryScreenState {
 

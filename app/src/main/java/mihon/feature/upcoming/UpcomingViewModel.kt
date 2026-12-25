@@ -11,6 +11,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import eu.kanade.core.util.insertSeparatorsReversed
+import eu.kanade.domain.otherside.OtherSideEntries
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,7 @@ class UpcomingViewModel(
     private val getUpcomingManga: GetUpcomingManga,
     val getCategories: GetCategories,
     val upcomingPreferences: UpcomingPreferences,
+    otherSideEntries: OtherSideEntries,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -81,6 +83,8 @@ class UpcomingViewModel(
             )
         }
         .distinctUntilChanged()
+        // Fork: OtherSide entries are never announced here
+        .combine(otherSideEntries.subscribe()) { upcoming, classifier -> upcoming.filterNot(classifier::isOtherSide) }
         .map { it.toUpcomingUIModels() }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope + subscriberGate, SharingStarted.Eagerly, emptyList())

@@ -46,6 +46,7 @@ fun HistoryScreen(
     onClickResume: (mangaId: Long, chapterId: Long) -> Unit,
     onClickFavorite: (mangaId: Long) -> Unit,
     onDialogChange: (HistoryViewModel.Dialog?) -> Unit,
+    otherSideAction: @Composable () -> Unit = {},
 ) {
     Scaffold(
         topBar = { scrollBehavior ->
@@ -54,6 +55,7 @@ fun HistoryScreen(
                 searchQuery = state.searchQuery,
                 onChangeSearchQuery = onSearchQueryChange,
                 actions = {
+                    otherSideAction()
                     AppBarActions(
                         listOf(
                             AppBar.Action(

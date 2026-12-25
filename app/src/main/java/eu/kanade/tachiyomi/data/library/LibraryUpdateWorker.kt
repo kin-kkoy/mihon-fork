@@ -20,6 +20,7 @@ import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dev.zacsweers.metro.Inject
+import eu.kanade.domain.otherside.OtherSideEntries
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.source.model.SManga
@@ -104,6 +105,11 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
 
     @Inject private lateinit var notifier: LibraryUpdateNotifier
 
+    @Inject private lateinit var otherSideEntries: OtherSideEntries
+
+    // Fork: OtherSide entries are updated like any other, but never named or counted in a notification
+    private lateinit var otherSide: OtherSideEntries.Classifier
+
     private var mangaToUpdate: List<LibraryManga> = mutableListOf()
 
     override suspend fun doWork(): Result {
@@ -128,6 +134,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
         libraryPreferences.lastUpdatedTimestamp.set(Clock.System.now().toEpochMilliseconds())
 
         val categoryId = inputData.getLong(KEY_CATEGORY, -1L)
+        otherSide = otherSideEntries.await()
         addMangaToQueue(categoryId)
 
         return withContext(Dispatchers.IO) {
@@ -172,7 +179,12 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
             libraryManga.filter { categoryId in it.categories }
         } else {
             val includedCategories = libraryPreferences.updateCategories.get().map { it.toLong() }
-            val excludedCategories = libraryPreferences.updateCategoriesExclude.get().map { it.toLong() }
+            val excludedCategories = (
+                libraryPreferences.updateCategoriesExclude.get() +
+                    // Fork: finished entries are only checked when their own category is updated
+                    libraryPreferences.finishedCategoryIds.get()
+                )
+                .map { it.toLong() }
 
             libraryManga.filter {
                 val included = includedCategories.isEmpty() || it.categories.intersect(includedCategories).isNotEmpty()
@@ -181,7 +193,13 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
             }
         }
 
-        val restrictions = libraryPreferences.autoUpdateMangaRestrictions.get()
+        // Fork: the smart update restrictions only apply to scheduled updates. An update the user asks for
+        // checks everything.
+        val restrictions = if (tags.contains(WORK_NAME_AUTO)) {
+            libraryPreferences.autoUpdateMangaRestrictions.get()
+        } else {
+            emptySet()
+        }
         val skippedUpdates = mutableListOf<Pair<Manga, String?>>()
         val timeZone = TimeZone.currentSystemDefault()
         val fetchWindowUpperBound = fetchInterval.getWindow(
@@ -290,6 +308,8 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
                                                 hasDownloads.store(true)
                                             }
 
+                                            if (otherSide.isOtherSide(manga)) return@withUpdateNotification
+
                                             // Sources update concurrently, and getAndSet is a separate read and write
                                             synchronized(libraryPreferences.newUpdatesCount) {
                                                 libraryPreferences.newUpdatesCount.getAndSet { it + newChapters.size }
@@ -299,6 +319,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
                                             newUpdates.add(manga to newChapters.toTypedArray())
                                         }
                                     } catch (e: Throwable) {
+                                        if (otherSide.isOtherSide(manga)) return@withUpdateNotification
                                         val errorMessage = when (e) {
                                             is NoChaptersException -> context.stringResource(
                                                 MR.strings.no_chapters_error,
@@ -323,9 +344,9 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
 
         if (newUpdates.isNotEmpty()) {
             notifier.showUpdateNotifications(newUpdates)
-            if (hasDownloads.load()) {
-                downloadManager.startDownloads()
-            }
+        }
+        if (hasDownloads.load()) {
+            downloadManager.startDownloads()
         }
 
         if (failedUpdates.isNotEmpty()) {
@@ -374,7 +395,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
 
         updatingManga.add(manga)
         notifier.showProgressNotification(
-            updatingManga,
+            updatingManga.filterNot(otherSide::isOtherSide),
             completed.load(),
             mangaToUpdate.size,
         )
@@ -386,7 +407,7 @@ class LibraryUpdateWorker(private val context: Context, workerParams: WorkerPara
         updatingManga.remove(manga)
         completed.incrementAndFetch()
         notifier.showProgressNotification(
-            updatingManga,
+            updatingManga.filterNot(otherSide::isOtherSide),
             completed.load(),
             mangaToUpdate.size,
         )
